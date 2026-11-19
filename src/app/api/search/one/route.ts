@@ -1,0 +1,96 @@
+import { NextResponse } from 'next/server';
+
+import {
+  getAvailableApiSitesFromConfig,
+  getCacheTimeFromConfig,
+  getConfig,
+  getSearchDownstreamMaxPageFromConfig,
+} from '@/lib/config';
+import { addCorsHeaders, handleOptionsRequest } from '@/lib/cors';
+import { searchFromApi } from '@/lib/downstream';
+import { normalizeSourceQuery } from '@/lib/source-query';
+
+export const runtime = 'edge';
+
+// 处理OPTIONS预检请求（OrionTV客户端需要）
+export async function OPTIONS() {
+  return handleOptionsRequest();
+}
+
+// OrionTV 兼容接口
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const query = searchParams.get('q');
+  const resourceId = searchParams.get('resourceId');
+  const config = await getConfig();
+  const cacheTime = getCacheTimeFromConfig(config);
+
+  if (!query || !resourceId) {
+    const response = NextResponse.json(
+      { result: null, error: '缺少必要参数: q 或 resourceId' },
+      {
+        headers: {
+          'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
+          'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
+          'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
+        },
+      }
+    );
+    return addCorsHeaders(response);
+  }
+
+  const apiSites = getAvailableApiSitesFromConfig(config);
+  const maxSearchPages = getSearchDownstreamMaxPageFromConfig(config);
+
+  try {
+    // 根据 resourceId 查找对应的 API 站点
+    const targetSite = apiSites.find((site) => site.key === resourceId);
+    if (!targetSite) {
+      const response = NextResponse.json(
+        {
+          error: `未找到指定的视频源: ${resourceId}`,
+          result: null,
+        },
+        { status: 404 }
+      );
+      return addCorsHeaders(response);
+    }
+
+    const results = await searchFromApi(targetSite, query, { maxSearchPages });
+    const result = results.filter(
+      (r) => normalizeSourceQuery(r.title) === normalizeSourceQuery(query)
+    );
+
+    if (result.length === 0) {
+      const response = NextResponse.json(
+        {
+          error: '未找到结果',
+          result: null,
+        },
+        { status: 404 }
+      );
+      return addCorsHeaders(response);
+    } else {
+      const response = NextResponse.json(
+        { results: result },
+        {
+          headers: {
+            'Cache-Control': `public, max-age=${cacheTime}, s-maxage=${cacheTime}`,
+            'CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
+            'Vercel-CDN-Cache-Control': `public, s-maxage=${cacheTime}`,
+          },
+        }
+      );
+      return addCorsHeaders(response);
+    }
+  } catch (error) {
+    const response = NextResponse.json(
+      {
+        error: '搜索失败',
+        result: null,
+      },
+      { status: 500 }
+    );
+    return addCorsHeaders(response);
+  }
+}

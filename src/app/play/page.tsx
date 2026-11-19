@@ -1,0 +1,8552 @@
+/* eslint-disable @typescript-eslint/ban-ts-comment, @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps, no-console, @next/next/no-img-element */
+
+'use client';
+
+import Hls from 'hls.js';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Languages,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+} from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useReducer, useRef, useState } from 'react';
+
+import { shouldShowMarkAdControl } from '@/lib/ad-skip-mark-control';
+import {
+  type PersistedAdSkipWindow,
+  mergeAdSkipWindowsForLoad,
+} from '@/lib/ad-skip-window';
+import type { CastStatus } from '@/lib/cast';
+import { castControlIcon, requestCastPlayback } from '@/lib/cast';
+import {
+  getAdSkipConfig,
+  getAllPlayRecords,
+  recordAdSkipWindowConfirmation,
+  requestPlayRecordsFromApi,
+  savePlayRecordKeys,
+} from '@/lib/db.client';
+import type { M3U8AdFilterDebugInfo } from '@/lib/hls-ad-filter';
+import {
+  analyzeM3U8AdCandidates,
+  formatM3U8AdFilterDebugMessage,
+  observeM3U8AdSignals,
+  snapClickToAdStructureBlock,
+} from '@/lib/hls-ad-filter';
+import {
+  type HlsAdSkipWindow,
+  getHlsAdSkipWindowKey,
+  toHlsAdSkipWindows,
+  toUserMarkAdSkipWindow,
+} from '@/lib/hls-ad-skip';
+import { getNearbyHlsSegmentDurationSeconds } from '@/lib/hls-nearby-segment-duration';
+import type { HlsPlaybackPolicyResult } from '@/lib/hls-playback-policy';
+import {
+  detectAppleDevice,
+  detectPlaybackProbePlatform,
+  resolveHlsPlaybackPolicy,
+} from '@/lib/hls-playback-policy';
+import {
+  type HlsRecoveryAction,
+  getHlsPlaybackNudgeTime,
+  getHlsRecoveryGuardPlaybackUrl,
+  getHlsRecoveryPlan,
+  getHlsRecoveryProgressUpdate,
+  isCollapsedMediaTimeline,
+  resolveHlsRestartLoadPosition,
+  resolveRememberedPlayhead,
+  shouldTriggerHlsWaitingRecovery,
+} from '@/lib/hls-recovery';
+import { stopVideoElementLoading } from '@/lib/media-cleanup';
+import {
+  buildPlayIdentityKey,
+  consumePlayIdentityInitSkip,
+  consumeSystemPause,
+  isArtPlayerBoundToContainer,
+  resolveEpisodeProgressSnapshot,
+  resolvePlayUrlTitle,
+  shouldApplyQueuedResumeForEpisode,
+  shouldArmSystemPauseForUrlSwitch,
+  shouldAutoAdvanceEndedEpisode,
+  shouldSkipLeavingProgressSave,
+  shouldSkipPlayIdentityInitForUrlRewrite,
+} from '@/lib/play-page-player-lifecycle';
+import {
+  type PlayRecordSaveReason,
+  type PlayRecordSaveSnapshot,
+  getPlayRecordHeartbeatIntervalMs,
+  resolvePlayTimeForWatchProgressSave,
+  shouldSavePlayRecord,
+} from '@/lib/play-record-save-policy';
+import {
+  type PlaybackAttemptEvent,
+  type PlaybackAttemptReporter,
+  createPlaybackAttemptReporter,
+  isPlaybackAttemptEnhancedReportingEnabled,
+  preferLogicalPlaybackUrl,
+  sanitizePlaybackEvidenceUrl,
+  summarizeUserAgent,
+} from '@/lib/playback-attempt';
+import {
+  type PlaybackHistoryRecord,
+  resolvePlaybackHistoryRecovery,
+} from '@/lib/playback-history-recovery';
+import {
+  consumePlaybackPageEntryTime,
+  createPlaybackQualityReporter,
+  observePlaybackFirstFrame,
+} from '@/lib/playback-quality.client';
+import { classifySeekingEvent } from '@/lib/playback-seek-intent';
+import {
+  type PlaybackSessionEffect,
+  type PlaybackSessionState,
+  type VideoSnapshot,
+  applySameSourceRecoverAction,
+  createInitialPlaybackSessionState,
+  executePlaybackSessionEffects,
+  getPlaybackIntentAuthorityMode,
+  isPlaybackRecoverySessionAuthorityEnabled,
+  isStartupWorkAllowed,
+  reducePlaybackSession,
+  resolveAdapterAutomaticEffectAllowed,
+  STARTUP_BUDGET_MS,
+  STARTUP_SOURCE_TIMEOUT_MS,
+} from '@/lib/playback-session';
+import {
+  clampSourceSwitchResumeTime,
+  getSourceSwitchResumePlan,
+  getSourceSwitchTargetEpisodeIndex,
+  shouldApplyQueuedResumeTime,
+  shouldDeferQueuedResumeUntilDurationReady,
+  shouldIgnoreSourceChangeTimeout,
+} from '@/lib/playback-source-switch';
+import {
+  createPlaybackStarvationState,
+  getForwardBufferSeconds,
+  samplePlaybackStarvation,
+} from '@/lib/playback-starvation';
+import {
+  type PlaybackBadPoint,
+  planStallEscapeResume,
+  purgeBadPointsOverlappingAdSkipWindow,
+  readPersistedPlaybackBadPoints,
+  rememberPlaybackBadPoint,
+  writePersistedPlaybackBadPoints,
+} from '@/lib/playback-stuck-escape';
+import {
+  createProgressiveSourceProbeFailureStatus,
+  selectProgressiveSourceProbeCandidates,
+  shouldStartProgressiveSourceProbe,
+} from '@/lib/progressive-source-probe';
+import { classifySearchResult } from '@/lib/search-category';
+import {
+  clearAttemptedLedgersOnEpisodeChange,
+  clearAttemptedLedgersOnTitleChange,
+} from '@/lib/source-availability/attempted-ledgers';
+import {
+  resolveSourceStatusEvidence,
+  selectInitialSourceCandidate,
+  selectRecoveryCandidate,
+} from '@/lib/source-availability/index';
+import { fetchSourcePreferencesInBatches } from '@/lib/source-preference-client';
+import { buildVideoInfoFromPreferenceResult } from '@/lib/source-preference-video-info';
+import { buildSourceSearchUrl, SOURCE_DATA_VERSION } from '@/lib/source-query';
+import {
+  buildSourceSelectionScores,
+  SourceSelectionScore,
+} from '@/lib/source-selection';
+import {
+  buildTvModeHref,
+  getTvSeekTime,
+  isTvDirectionalKey,
+  isTvMode as resolveIsTvMode,
+  resolveTvPlayerActivationTarget,
+  resolveTvPlayerConfirmTarget,
+  resolveTvPlayerHorizontalControlTarget,
+  resolveTvRemoteClickTarget,
+  shouldWakeTvPlayerControls,
+} from '@/lib/tv-interaction';
+import {
+  PlaybackFeedbackInput,
+  SearchResult,
+  SourcePlaybackMode,
+  SourceStatus,
+  SourceVideoInfo,
+} from '@/lib/types';
+import {
+  playbackPreferences,
+  readBooleanPreference,
+} from '@/lib/ui/preferences';
+import {
+  buildHlsProxyUrl,
+  createPlayableSourceStatus,
+  createSourceStatus,
+  getRememberedSourceStatusForSource,
+  getSourceDomainFromEpisodes,
+  getSourceIdentityKey,
+  getVideoResolutionFromM3u8,
+  rememberSourceDomainPreference,
+  rememberSourcePlaybackQuality,
+} from '@/lib/utils';
+import {
+  adaptWatchProgressPlayhead,
+  buildWatchProgressContentKey,
+  getWatchProgressAuthorityMode,
+  isWatchProgressDualWriteEnabled,
+  planEpisodeChangeSave,
+  planLatestWatchProgressForContent,
+  planWatchProgressRead,
+  planWatchProgressWrite,
+} from '@/lib/watch-progress';
+
+import EpisodeSelector from '@/components/EpisodeSelector';
+import PageLayout from '@/components/PageLayout';
+import { usePlaybackPreparation } from '@/components/playback-preparation/PlaybackPreparationProvider';
+import PlayDetailSection from '@/components/PlayDetailSection';
+import InitialLoadingOverlay from '@/components/player/InitialLoadingOverlay';
+import PlaybackDebugPlayhead, {
+  formatDebugPlaybackTime,
+} from '@/components/player/PlaybackDebugPlayhead';
+import PlayerHeader from '@/components/player/PlayerHeader';
+import PlayerLoadingOverlay from '@/components/player/PlayerLoadingOverlay';
+import PlayerSidebar from '@/components/player/PlayerSidebar';
+import PlayFavoriteButton from '@/components/player/PlayFavoriteButton';
+import { usePlayFavorite } from '@/components/player/usePlayFavorite';
+import { usePlayProgressPersistOnUnload } from '@/components/player/usePlayProgressPersistOnUnload';
+import PlayRecommendations from '@/components/PlayRecommendations';
+import SkipController from '@/components/SkipController';
+import Surface from '@/components/ui/Surface';
+
+export const runtime = 'edge';
+
+const SOURCE_PREFERENCE_FAST_BUDGET_MS = 500;
+// 首源候选不可信（多为冷内容按原始顺序命中未探测源）时，再等待完整优选结果的上限，
+// 用充分的服务端排名/实时探测数据换取“首源不踩不可用源”，避免起播卡死后才慢慢自动切源。
+const SOURCE_PREFERENCE_MAX_BUDGET_MS = 3000;
+const SOURCE_SELECTION_DEEP_PROBE_TIMEOUT_MS = 1800;
+const SOURCE_CHANGE_TIMEOUT_MS = 10_000;
+const PROGRESSIVE_SOURCE_PROBE_STABLE_DELAY_MS = 10000;
+const PROGRESSIVE_SOURCE_PROBE_INTERVAL_MS = 20000;
+const HLS_MANUAL_INTERACTION_GRACE_MS = 4000;
+const HLS_SEEK_BUFFER_GRACE_MS = 10000;
+const PROGRESSIVE_SOURCE_PROBE_LIMIT = 1;
+
+type VideoLoadingStage = 'initing' | 'sourceChanging';
+
+type VideoPlaybackUiState = {
+  videoUrl: string;
+  isVideoLoading: boolean;
+  videoLoadingStage: VideoLoadingStage;
+  playbackMode: SourcePlaybackMode;
+};
+
+type VideoPlaybackUiAction =
+  | { type: 'url.clear' }
+  | {
+      type: 'url.start';
+      videoUrl: string;
+      playbackMode: SourcePlaybackMode;
+      stage: VideoLoadingStage;
+    }
+  | { type: 'loading.start'; stage: VideoLoadingStage }
+  | { type: 'loading.end' }
+  | { type: 'playbackMode.set'; mode: SourcePlaybackMode };
+
+const initialVideoPlaybackUiState: VideoPlaybackUiState = {
+  videoUrl: '',
+  isVideoLoading: true,
+  videoLoadingStage: 'initing',
+  playbackMode: 'direct',
+};
+
+function reduceVideoPlaybackUi(
+  state: VideoPlaybackUiState,
+  action: VideoPlaybackUiAction
+): VideoPlaybackUiState {
+  switch (action.type) {
+    case 'url.clear':
+      return { ...state, videoUrl: '' };
+    case 'url.start':
+      return {
+        videoUrl: action.videoUrl,
+        playbackMode: action.playbackMode,
+        isVideoLoading: true,
+        videoLoadingStage: action.stage,
+      };
+    case 'loading.start':
+      return {
+        ...state,
+        isVideoLoading: true,
+        videoLoadingStage: action.stage,
+      };
+    case 'loading.end':
+      return { ...state, isVideoLoading: false };
+    case 'playbackMode.set':
+      return state.playbackMode === action.mode
+        ? state
+        : { ...state, playbackMode: action.mode };
+    default:
+      return state;
+  }
+}
+
+// 扩展 HTMLVideoElement 类型以支持 hls 属性
+declare global {
+  interface HTMLVideoElement {
+    hls?: any;
+    recoveryWaitingListener?: EventListener;
+    recoveryPlayingListener?: EventListener;
+    recoveryCanplayListener?: EventListener;
+    recoveryErrorListener?: EventListener;
+    recoveryTimeupdateListener?: EventListener;
+    recoverySeekingListener?: EventListener;
+    recoverySeekedListener?: EventListener;
+  }
+}
+
+const directAdFilterDebugLogKeys = new Set<string>();
+
+interface PlaybackDebugEvent {
+  eventType: string;
+  message: string;
+  createdAt: number;
+  currentTime?: number | null;
+  details?: Record<string, unknown>;
+}
+
+interface PlaybackDebugLogPayload {
+  sessionId: string;
+  eventType: string;
+  sourceKey?: string | null;
+  sourceChangeAttemptId?: number | null;
+  contentKey?: string | null;
+  episodeIndex?: number | null;
+  playbackUrl?: string | null;
+  title?: string | null;
+  runtime?: string | null;
+  playlistFilter?: string | null;
+  segmentMode?: string | null;
+  recoveryProfile?: string | null;
+  currentTime?: number | null;
+  duration?: number | null;
+  readyState?: number | null;
+  networkState?: number | null;
+  paused?: boolean | null;
+  ended?: boolean | null;
+  details?: Record<string, unknown>;
+  userAgent?: string | null;
+}
+
+interface PlaybackDebugEmitOptions {
+  playbackUrl?: string | null;
+  policy?: HlsPlaybackPolicyResult | null;
+}
+
+interface PlaybackDebugCanplaySnapshot {
+  playbackUrl: string | null;
+  currentTime: number | null;
+  readyState: number | null;
+  networkState: number | null;
+  paused: boolean | null;
+  ended: boolean | null;
+  emittedAt: number;
+}
+
+interface SourceChangeOptions {
+  autoRecovery?: boolean;
+  resumeTime?: number | null;
+  reason?: string;
+  autoPlayAfterReady?: boolean;
+}
+
+type PlaybackErrorKind =
+  | 'missing-params'
+  | 'not-found'
+  | 'history-expired'
+  | 'missing-episode'
+  | 'device-unsupported'
+  | 'source-unavailable'
+  | 'player'
+  | 'generic';
+
+function logDirectAdObserveDebug(
+  playlistUrl: string | undefined,
+  originalContent: string,
+  playlistType: string | undefined
+): M3U8AdFilterDebugInfo | null {
+  const debugInfo = observeM3U8AdSignals(originalContent, playlistUrl);
+
+  if (!debugInfo.shouldLog) {
+    return null;
+  }
+
+  const logKey = JSON.stringify({
+    playlistUrl: playlistUrl || '',
+    playlistType: playlistType || '',
+    removedLineCount: debugInfo.removedLineCount,
+    candidateAdBlocks: debugInfo.summary.candidateAdBlocks,
+    cueOutCount: debugInfo.summary.cueOutCount,
+    cueInCount: debugInfo.summary.cueInCount,
+    scte35Count: debugInfo.summary.scte35Count,
+    daterangeCount: debugInfo.summary.daterangeCount,
+    removedBlocks: debugInfo.summary.removedBlocks.length,
+  });
+
+  if (directAdFilterDebugLogKeys.has(logKey)) {
+    return null;
+  }
+
+  directAdFilterDebugLogKeys.add(logKey);
+
+  const message = `[去广告][直连观测] ${formatM3U8AdFilterDebugMessage(
+    debugInfo
+  )}，仅记录，未移除分片`;
+
+  console.log(message, {
+    playlistUrl,
+    playlistType,
+    wouldRemoveLineCount: debugInfo.removedLineCount,
+    removed: false,
+    removedBlocks: debugInfo.summary.removedBlocks,
+    summary: debugInfo.summary,
+  });
+
+  if (debugInfo.summary.removedBlocks.length > 0) {
+    console.table(
+      debugInfo.summary.removedBlocks.map((block, index) => ({
+        序号: index + 1,
+        开始秒: block.startTimeSeconds,
+        结束秒: block.endTimeSeconds,
+        时长秒: block.durationSeconds,
+        片段数: block.segmentCount,
+        原因: block.reasons.join(', '),
+        规则: block.ruleId || '',
+        域名: block.hosts.join(', '),
+      }))
+    );
+  }
+
+  return debugInfo;
+}
+
+function useLazyRef<T>(initializer: () => T): { current: T } {
+  const ref = useRef<T | null>(null);
+  if (ref.current === null) {
+    ref.current = initializer();
+  }
+  return ref as { current: T };
+}
+
+function StartupBudgetPanel({
+  selecting,
+  loadingSources,
+  hasSources,
+  onContinue,
+  onManual,
+  onReload,
+  onSearch,
+  onLeave,
+}: {
+  selecting: boolean;
+  loadingSources: boolean;
+  hasSources: boolean;
+  onContinue: () => void;
+  onManual: () => void;
+  onReload: () => void;
+  onSearch: () => void;
+  onLeave: () => void;
+}) {
+  const primary = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    primary.current?.focus();
+  }, [selecting]);
+  return (
+    <dialog
+      open
+      aria-labelledby='startup-budget-title'
+      className='relative m-0 w-full max-w-lg rounded-ui-md border border-[rgb(var(--ui-border))] bg-[rgb(var(--ui-surface-strong))] p-5 text-center text-[rgb(var(--ui-text))] shadow-ui-strong'
+    >
+      <h2 id='startup-budget-title' className='text-lg font-semibold'>
+        {selecting ? '选择播放线路' : '暂未开始播放'}
+      </h2>
+      <p className='mt-2 text-sm leading-6 text-[rgb(var(--ui-text-muted))]'>
+        {selecting
+          ? loadingSources
+            ? '正在重新获取线路，请稍候。'
+            : hasSources
+            ? '请选择一条线路，选定后开始新的尝试。'
+            : '暂未获取到线路，可重新获取线路或返回搜索。'
+          : '这次连接已等待 30 秒，暂未开始播放。'}
+      </p>
+      <div className='mt-5 grid gap-2 sm:grid-cols-3'>
+        {!selecting && (
+          <>
+            <button
+              ref={primary}
+              type='button'
+              className='ui-primary-button'
+              onClick={onContinue}
+            >
+              继续尝试
+            </button>
+            <button
+              type='button'
+              className='ui-secondary-button'
+              onClick={onManual}
+            >
+              手动换线
+            </button>
+          </>
+        )}
+        {selecting && !hasSources && (
+          <>
+            <button
+              ref={primary}
+              type='button'
+              disabled={loadingSources}
+              className='ui-primary-button'
+              onClick={onReload}
+            >
+              重新获取线路
+            </button>
+            <button
+              type='button'
+              className='ui-secondary-button'
+              onClick={onSearch}
+            >
+              返回搜索
+            </button>
+          </>
+        )}
+        <button
+          ref={selecting && hasSources ? primary : undefined}
+          type='button'
+          className='ui-secondary-button'
+          onClick={onLeave}
+        >
+          返回
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+function PlayLoadingView({
+  session,
+}: {
+  session: Extract<ReturnType<typeof usePlayPageSession>, { phase: 'loading' }>;
+}) {
+  return (
+    <PageLayout activePath='/play' tvMode={session.isTvMode}>
+      {session.startupPresentation ? (
+        <div className='mx-auto flex min-h-[65vh] max-w-4xl flex-col items-center justify-center gap-4 px-3 py-8'>
+          <StartupBudgetPanel {...session.startupPanelProps} />
+          {session.startupPanelProps.selecting &&
+            session.availableSources.length > 0 && (
+              <div className='w-full'>
+                <EpisodeSelector
+                  activeTab='sources'
+                  tvMode={session.isTvMode}
+                  totalEpisodes={0}
+                  value={session.currentEpisodeIndex + 1}
+                  onChange={() => undefined}
+                  onSourceChange={session.handleStartupManualSource}
+                  currentSource=''
+                  currentId=''
+                  videoTitle={session.videoTitle}
+                  availableSources={session.availableSources}
+                  sourceSearchLoading={session.sourceSearchLoading}
+                  sourceSearchError={session.sourceSearchError}
+                />
+              </div>
+            )}
+        </div>
+      ) : (
+        <InitialLoadingOverlay title={session.videoTitle || undefined} />
+      )}
+    </PageLayout>
+  );
+}
+
+function PlayErrorView({
+  session,
+}: {
+  session: Extract<ReturnType<typeof usePlayPageSession>, { phase: 'error' }>;
+}) {
+  const errorCopy: Record<
+    PlaybackErrorKind,
+    { title: string; description: string; eyebrow: string }
+  > = {
+    'missing-params': {
+      eyebrow: '播放参数缺失',
+      title: '缺少必要播放信息',
+      description: '当前链接没有提供可用于定位影片的片名或播放源。',
+    },
+    'not-found': {
+      eyebrow: '资源未命中',
+      title: '未找到匹配结果',
+      description: '当前片名或播放源没有匹配到可播放资源，可以重新搜索片名。',
+    },
+    'missing-episode': {
+      eyebrow: '目标集暂不可用',
+      title: '暂未找到这一集',
+      description:
+        '当前线路和其他候选暂未提供所选集数，可以稍后重试，或搜索片名查找其他资源。',
+    },
+    'history-expired': {
+      eyebrow: '历史记录已过期',
+      title: '旧播放记录暂时不可用',
+      description:
+        '这条历史记录对应的资源站资源可能已经下架或更换编号，当前也没有找到可替代线路。',
+    },
+    'device-unsupported': {
+      eyebrow: '设备不受支持',
+      title: '当前 Apple 播放环境不可用',
+      description:
+        '请升级到支持 ManagedMediaSource 的 iOS 或 iPadOS 版本后重试。',
+    },
+    'source-unavailable': {
+      eyebrow: '线路不可用',
+      title: '当前播放源不可用',
+      description: '可以重新尝试，或返回搜索页选择其他播放源。',
+    },
+    player: {
+      eyebrow: '播放器异常',
+      title: '播放器初始化失败',
+      description: '播放环境没有正常创建，可以刷新后重试。',
+    },
+    generic: {
+      eyebrow: '播放异常',
+      title: '播放遇到问题',
+      description: '请检查网络连接，或稍后重新尝试。',
+    },
+  };
+  const copy = errorCopy[session.errorKind] || errorCopy.generic;
+  const searchTarget = session.searchTitle || session.videoTitle;
+
+  return (
+    <PageLayout activePath='/play' tvMode={session.isTvMode}>
+      <div className='ui-play-error flex min-h-[70vh] items-center justify-center px-3'>
+        <Surface
+          variant='plain'
+          className='ui-loading-panel mx-auto w-full max-w-xl px-6 py-8 text-center sm:px-8 sm:py-10'
+        >
+          <div className='mx-auto flex h-20 w-20 items-center justify-center rounded-ui-md bg-[rgb(var(--ui-critical)/0.12)] text-[rgb(var(--ui-critical))]'>
+            <AlertCircle className='h-10 w-10' strokeWidth={1.6} />
+          </div>
+
+          <div className='mt-6 space-y-3'>
+            <h2 className='text-2xl font-semibold tracking-tight text-[rgb(var(--ui-text))] sm:text-3xl'>
+              {copy.title}
+            </h2>
+            <p className='mx-auto max-w-md text-sm leading-6 text-[rgb(var(--ui-text-muted))]'>
+              {copy.description}
+            </p>
+          </div>
+
+          <div className='mt-7 rounded-ui-md border border-[rgb(var(--ui-critical)/0.22)] bg-[rgb(var(--ui-critical)/0.08)] px-4 py-3 text-sm font-medium text-[rgb(var(--ui-text))]'>
+            <p className='font-semibold text-[rgb(var(--ui-critical))]'>
+              {copy.eyebrow}
+            </p>
+            <p className='mt-1'>{session.error}</p>
+          </div>
+
+          <div className='mt-8 grid gap-3 sm:grid-cols-[repeat(auto-fit,minmax(140px,1fr))]'>
+            <button
+              type='button'
+              onClick={() => window.location.reload()}
+              className='ui-primary-button'
+            >
+              <RefreshCw className='h-4 w-4' />
+              重新尝试
+            </button>
+
+            {searchTarget ? (
+              <button
+                type='button'
+                onClick={() =>
+                  session.router.push(
+                    `/search?q=${encodeURIComponent(searchTarget)}`
+                  )
+                }
+                className='ui-secondary-button'
+              >
+                <Search className='h-4 w-4' />
+                搜索片名
+              </button>
+            ) : null}
+
+            {session.altRetryHref ? (
+              <button
+                type='button'
+                onClick={() => session.router.push(session.altRetryHref)}
+                className='ui-secondary-button'
+              >
+                <Languages className='h-4 w-4' />
+                用原名再搜一次
+              </button>
+            ) : null}
+
+            {session.fromDiscover ? (
+              <button
+                type='button'
+                onClick={() =>
+                  session.router.push(
+                    session.isTvMode ? '/discover?tv=1' : '/discover'
+                  )
+                }
+                className='ui-secondary-button'
+              >
+                <SlidersHorizontal className='h-4 w-4' />
+                回到筛选页
+              </button>
+            ) : null}
+
+            <button
+              type='button'
+              onClick={() => session.router.back()}
+              className='ui-secondary-button'
+            >
+              <ArrowLeft className='h-4 w-4' />
+              返回上页
+            </button>
+          </div>
+        </Surface>
+      </div>
+    </PageLayout>
+  );
+}
+
+function PlayPageHeading({
+  session,
+}: {
+  session: Extract<ReturnType<typeof usePlayPageSession>, { phase: 'ready' }>;
+}) {
+  return (
+    <PlayerHeader
+      title={session.videoTitle || '影片标题'}
+      subtitle={[
+        session.totalEpisodes > 1
+          ? `第 ${session.currentEpisodeIndex + 1} 集`
+          : null,
+        session.detail?.source_name || null,
+        session.detail?.year || session.videoYear || null,
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+      actions={
+        <>
+          <button
+            type='button'
+            aria-pressed={session.isTvMode}
+            onClick={() => {
+              session.router.replace(
+                buildTvModeHref(window.location.href, !session.isTvMode),
+                { scroll: false }
+              );
+            }}
+            className='ui-secondary-button'
+          >
+            {session.isTvMode ? '退出电视模式' : '电视模式'}
+          </button>
+          <PlayFavoriteButton
+            favorited={session.favorited}
+            onToggle={session.handleToggleFavorite}
+          />
+        </>
+      }
+    />
+  );
+}
+
+function PlayVideoSurface({
+  session,
+}: {
+  session: Extract<ReturnType<typeof usePlayPageSession>, { phase: 'ready' }>;
+}) {
+  const missingAlternateEpisode =
+    session.availableSources.length > 1 &&
+    session.availableSources.every(
+      (source) =>
+        (source.source === session.currentSource &&
+          source.id === session.currentId) ||
+        !source.episodes[session.currentEpisodeIndex]
+    );
+  return (
+    <Surface
+      variant='plain'
+      className='min-w-0 self-start overflow-hidden bg-black'
+    >
+      <div className='relative aspect-video w-full overflow-hidden'>
+        <div
+          data-playback-preparation-target
+          ref={session.artRef}
+          className='play-page-player h-full w-full overflow-hidden rounded-ui-md bg-black'
+        ></div>
+
+        {/* 跳过片头片尾控制器 */}
+        {session.currentSource && session.currentId && session.videoTitle && (
+          <SkipController
+            source={session.currentSource}
+            id={session.currentId}
+            title={session.videoTitle}
+            artPlayerRef={session.artPlayerRef}
+            playerBindingKey={session.videoUrl}
+            duration={session.videoDuration}
+            isSettingMode={session.isSkipSettingMode}
+            onSettingModeChange={session.setIsSkipSettingMode}
+            onNextEpisode={session.handleNextEpisode}
+          />
+        )}
+
+        {session.adSkipMarkFeedback && (
+          <div className='pointer-events-none absolute inset-x-0 bottom-14 z-40 flex justify-center px-3 md:bottom-16'>
+            <div
+              className='rounded-ui-sm border border-white/25 bg-black/90 px-4 py-2 text-sm font-medium text-white shadow-ui-strong'
+              role='status'
+            >
+              {session.adSkipMarkFeedback}
+            </div>
+          </div>
+        )}
+
+        {/* In-Player Failure State：恢复阶梯耗尽，仍留在播放页 (#48) */}
+        {session.inPlayerFailure?.deferred && (
+          <div className='pointer-events-none absolute inset-x-0 bottom-14 z-40 flex justify-center px-3'>
+            <p
+              role='status'
+              className='rounded-ui-sm bg-black/80 px-4 py-2 text-sm text-white'
+            >
+              备用线路已用完，继续播放已缓冲内容
+            </p>
+          </div>
+        )}
+        {session.inPlayerFailure && !session.inPlayerFailure.deferred && (
+          <div className='absolute inset-0 z-[80] flex items-center justify-center bg-black/85 px-4'>
+            <div className='w-full max-w-sm rounded-ui-md border border-white/15 bg-black/90 p-5 text-center text-white shadow-ui-strong'>
+              <p className='text-xs font-semibold uppercase tracking-[0.22em] text-amber-200/90'>
+                播放中断
+              </p>
+              <h3 className='mt-2 text-lg font-semibold'>
+                {session.inPlayerFailure.reason === 'source-unavailable-paused'
+                  ? '暂停期间线路已中断'
+                  : '当前线路无法继续恢复'}
+              </h3>
+              <p className='mt-2 text-sm leading-6 text-white/70'>
+                {session.inPlayerFailure.reason === 'source-unavailable-paused'
+                  ? '已保持暂停。可以重试当前线路、手动切换其他源，或离开播放页。'
+                  : missingAlternateEpisode
+                  ? `其他线路暂未提供第 ${
+                      session.currentEpisodeIndex + 1
+                    } 集。可重试当前线路，或选择其他集数后换线。`
+                  : '可以重试当前线路、手动切换其他源，或离开播放页。'}
+              </p>
+              <div className='mt-5 grid gap-2'>
+                <button
+                  type='button'
+                  onClick={session.handleRetryPlayback}
+                  className='inline-flex min-h-11 items-center justify-center rounded-ui-md bg-white px-4 text-sm font-semibold text-black transition hover:bg-white/90'
+                >
+                  重试
+                </button>
+                <button
+                  type='button'
+                  onClick={() => session.handleOpenRecoveryPanel('sources')}
+                  className='inline-flex min-h-11 items-center justify-center rounded-ui-md border border-white/20 bg-white/10 px-4 text-sm font-semibold text-white transition hover:bg-white/15'
+                >
+                  手动换源
+                </button>
+                {session.totalEpisodes > 1 && (
+                  <button
+                    type='button'
+                    onClick={() => session.handleOpenRecoveryPanel('episodes')}
+                    className='inline-flex min-h-11 items-center justify-center rounded-ui-md border border-white/20 bg-white/10 px-4 text-sm font-semibold text-white transition hover:bg-white/15'
+                  >
+                    选择其他集数
+                  </button>
+                )}
+                <button
+                  type='button'
+                  onClick={() => session.router.back()}
+                  className='inline-flex min-h-11 items-center justify-center rounded-ui-md px-4 text-sm font-semibold text-white/80 transition hover:text-white'
+                >
+                  离开
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {session.startupPresentation && (
+          <div className='absolute inset-0 z-[90] flex items-center justify-center bg-black/85 p-4'>
+            <StartupBudgetPanel {...session.startupPanelProps} />
+          </div>
+        )}
+
+        {/* 换源加载蒙层 */}
+        {session.isVideoLoading &&
+          !session.inPlayerFailure &&
+          !session.startupPresentation && (
+            <PlayerLoadingOverlay
+              stage={session.videoLoadingStage}
+              sourceSwitchProgress={session.sourceSwitchProgress}
+            />
+          )}
+
+        {session.playbackDebugEnabled && (
+          <div className='absolute bottom-3 right-3 z-30 text-xs text-amber-50'>
+            {session.playbackDebugCollapsed ? (
+              <button
+                type='button'
+                onClick={() => session.setPlaybackDebugCollapsed(false)}
+                className='rounded-full border border-amber-400/40 bg-black/75 px-3 py-1.5 font-medium text-amber-100 shadow-ui-strong transition hover:bg-black/90'
+              >
+                调试 · {session.playbackDebugEvents.length}
+              </button>
+            ) : (
+              <div className='w-[min(300px,calc(100vw-2rem))] overflow-hidden rounded-ui-md border border-amber-400/40 bg-black/80 p-2.5 shadow-ui-strong'>
+                <div className='mb-2 flex items-center justify-between gap-2'>
+                  <span className='font-semibold'>播放调试</span>
+                  <button
+                    type='button'
+                    onClick={() => session.setPlaybackDebugCollapsed(true)}
+                    className='rounded border border-white/10 bg-white/10 px-2 py-0.5 text-[11px] text-amber-100 transition hover:bg-white/20'
+                  >
+                    收起
+                  </button>
+                </div>
+                <div className='mb-2 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-amber-100/90'>
+                  <div>
+                    <PlaybackDebugPlayhead
+                      currentTimeRef={session.currentPlayTimeRef}
+                    />
+                  </div>
+                  <div>模式：{session.playbackMode}</div>
+                  <div>
+                    运行：
+                    {session.playbackPolicyRef.current?.runtime || '-'}
+                  </div>
+                  <div>
+                    分片：
+                    {session.playbackPolicyRef.current?.segmentMode || '-'}
+                  </div>
+                  <div className='col-span-2 truncate'>
+                    过滤：
+                    {session.playbackPolicyRef.current?.playlistFilter || '-'}
+                  </div>
+                </div>
+                <div className='max-h-24 space-y-1 overflow-hidden'>
+                  {session.playbackDebugEvents.length === 0 ? (
+                    <div className='text-amber-100/70'>等待播放事件...</div>
+                  ) : (
+                    session.playbackDebugEvents.slice(0, 3).map((event) => (
+                      <div
+                        key={`${event.createdAt}-${event.eventType}`}
+                        className='rounded bg-white/5 px-2 py-1'
+                      >
+                        <div className='flex justify-between gap-2'>
+                          <span className='truncate font-medium'>
+                            {event.eventType}
+                          </span>
+                          <span>
+                            {formatDebugPlaybackTime(event.currentTime)}
+                          </span>
+                        </div>
+                        <div className='truncate text-amber-100/80'>
+                          {event.message}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Surface>
+  );
+}
+
+function PlayEpisodeColumn({
+  session,
+}: {
+  session: Extract<ReturnType<typeof usePlayPageSession>, { phase: 'ready' }>;
+}) {
+  return (
+    <PlayerSidebar
+      className={`min-w-0 ${
+        session.isTvMode ? 'w-full' : 'xl:sticky xl:top-24 xl:self-start'
+      }`}
+    >
+      <div className='mb-4 flex items-center justify-between gap-3'>
+        <div>
+          <h2 className='text-lg font-semibold text-[rgb(var(--ui-text))]'>
+            选集与线路
+          </h2>
+        </div>
+        {!session.isEpisodeSelectorCollapsed && (
+          <button
+            onClick={() =>
+              session.setIsEpisodeSelectorCollapsed(
+                !session.isEpisodeSelectorCollapsed
+              )
+            }
+            className='ui-secondary-button'
+            title='隐藏选集面板'
+            type='button'
+          >
+            隐藏
+          </button>
+        )}
+      </div>
+
+      <div
+        className={`${session.isEpisodeSelectorCollapsed ? 'hidden' : 'block'}`}
+      >
+        <EpisodeSelector
+          activeTab={session.episodeSelectorTab}
+          onTabChange={session.setEpisodeSelectorTab}
+          tvMode={session.isTvMode}
+          totalEpisodes={session.totalEpisodes}
+          value={session.currentEpisodeIndex + 1}
+          onChange={session.handleEpisodeChange}
+          onSourceChange={session.handleStartupManualSource}
+          currentSource={
+            session.startupPresentation ? '' : session.currentSource
+          }
+          currentId={session.startupPresentation ? '' : session.currentId}
+          videoTitle={session.searchTitle || session.videoTitle}
+          availableSources={session.availableSources}
+          sourceSearchLoading={session.sourceSearchLoading}
+          sourceSearchError={session.sourceSearchError}
+          precomputedVideoInfo={session.precomputedVideoInfo}
+          precomputedSourceStatuses={session.precomputedSourceStatuses}
+          sourceSelectionScores={session.sourceSelectionScores}
+        />
+      </div>
+
+      {session.isEpisodeSelectorCollapsed && (
+        <button
+          onClick={() => session.setIsEpisodeSelectorCollapsed(false)}
+          className='ui-secondary-button w-full'
+          title='显示选集面板'
+          type='button'
+        >
+          显示选集
+        </button>
+      )}
+    </PlayerSidebar>
+  );
+}
+
+function PlayPageExtras({
+  session,
+}: {
+  session: Extract<ReturnType<typeof usePlayPageSession>, { phase: 'ready' }>;
+}) {
+  if (session.isTvMode) return null;
+  return (
+    <>
+      <PlayDetailSection
+        cover={session.videoCover || session.detail?.poster}
+        detail={session.detail}
+        title={session.videoTitle}
+        year={session.videoYear}
+      />
+      <PlayRecommendations
+        doubanId={session.detail?.douban_id}
+        excludeTitle={session.videoTitle}
+        preferCategory={
+          session.detail ? classifySearchResult(session.detail) : 'movie'
+        }
+        vodClass={session.detail?.class}
+      />
+    </>
+  );
+}
+
+function PlayReadyView({
+  session,
+}: {
+  session: Extract<ReturnType<typeof usePlayPageSession>, { phase: 'ready' }>;
+}) {
+  return (
+    <PageLayout activePath='/play' tvMode={session.isTvMode}>
+      <div className={session.isTvMode ? 'space-y-4' : 'space-y-6'}>
+        <PlayPageHeading session={session} />
+        <div
+          className={`grid gap-6 ${
+            session.isTvMode
+              ? 'grid-cols-1'
+              : 'xl:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]'
+          }`}
+        >
+          <PlayVideoSurface session={session} />
+          <PlayEpisodeColumn session={session} />
+        </div>
+        <PlayPageExtras session={session} />
+      </div>
+    </PageLayout>
+  );
+}
+
+function PlayPageClient() {
+  const session = usePlayPageSession();
+  if (session.phase === 'loading') return <PlayLoadingView session={session} />;
+  if (session.phase === 'error') return <PlayErrorView session={session} />;
+  return <PlayReadyView session={session} />;
+}
+
+function usePlayPageSession() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const isTvMode = resolveIsTvMode(searchParams);
+  const playbackPreparation = usePlaybackPreparation();
+  const playIdentityKey = buildPlayIdentityKey(searchParams);
+  // Soft source switches update the URL via replaceState (Next syncs that into
+  // useSearchParams). Skip the one identity-init that would otherwise flip
+  // `loading` and unmount the ArtPlayer host while artPlayerRef stays stale.
+  const skipPlayIdentityInitRef = useRef(false);
+  const isTvModeRef = useRef(isTvMode);
+  const tvPlayerConfirmInFlightRef = useRef<HTMLElement | null>(null);
+  const tvLastPlayerConfirmRef = useRef<{
+    target: HTMLElement;
+    at: number;
+  } | null>(null);
+
+  // -----------------------------------------------------------------------------
+  // 状态变量（State）
+  // -----------------------------------------------------------------------------
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<PlaybackErrorKind>('generic');
+  const [detail, setDetail] = useState<SearchResult | null>(null);
+
+  // 视频基本信息
+  const [videoTitle, setVideoTitle] = useState(
+    () => searchParams.get('title') || ''
+  );
+  const [videoYear, setVideoYear] = useState(
+    () => searchParams.get('year') || ''
+  );
+  const [videoCover, setVideoCover] = useState('');
+  // 当前源和ID
+  const [currentSource, setCurrentSource] = useState(
+    () => searchParams.get('source') || ''
+  );
+  const [currentId, setCurrentId] = useState(
+    () => searchParams.get('id') || ''
+  );
+
+  // 搜索所需信息
+  // 筛选页带过来的原名：本页搜不到时用它再试一次
+  const altTitleParam = (searchParams.get('alt') || '').trim();
+  const fromDiscoverParam = searchParams.get('from') === 'discover';
+  const altRetryHref = (() => {
+    if (!altTitleParam) return '';
+    const params = new URLSearchParams();
+    params.set('title', altTitleParam);
+    const yearParam = searchParams.get('year');
+    if (yearParam) params.set('year', yearParam);
+    const typeParam = searchParams.get('stype');
+    if (typeParam) params.set('stype', typeParam);
+    if (isTvMode) params.set('tv', '1');
+    params.set('from', 'discover');
+    return `/play?${params.toString()}`;
+  })();
+
+  /** 首次按中文名没搜到、且带原名时，自动用原名再试一次（只会发生一次）。 */
+  const retriedWithAltRef = useRef(false);
+  const retryWithAltIfPossible = () => {
+    if (retriedWithAltRef.current || !altRetryHref) return false;
+    if (
+      !altTitleParam ||
+      altTitleParam === (searchParams.get('title') || '').trim()
+    )
+      return false;
+    retriedWithAltRef.current = true;
+    router.replace(altRetryHref);
+    return true;
+  };
+
+  const [searchTitle, setSearchTitle] = useState(
+    () => searchParams.get('stitle') || ''
+  );
+
+  // 是否需要优选
+  const [needPrefer, setNeedPrefer] = useState(
+    () => searchParams.get('prefer') === 'true'
+  );
+  const needPreferRef = useRef(needPrefer);
+  useEffect(() => {
+    needPreferRef.current = needPrefer;
+  }, [needPrefer]);
+  // 集数相关
+  const [currentEpisodeIndex, setCurrentEpisodeIndex] = useState(0);
+  const [videoPlaybackUi, dispatchVideoPlaybackUi] = useReducer(
+    reduceVideoPlaybackUi,
+    initialVideoPlaybackUiState
+  );
+  const { videoUrl, isVideoLoading, videoLoadingStage, playbackMode } =
+    videoPlaybackUi;
+
+  const currentSourceRef = useRef(currentSource);
+  const currentIdRef = useRef(currentId);
+  const videoTitleRef = useRef(videoTitle);
+  const videoYearRef = useRef(videoYear);
+  const detailRef = useRef<SearchResult | null>(detail);
+  const { favorited, handleToggleFavorite } = usePlayFavorite(
+    currentSource,
+    currentId,
+    searchTitle,
+    {
+      currentSourceRef,
+      currentIdRef,
+      videoTitleRef,
+      detailRef,
+    }
+  );
+  const currentEpisodeIndexRef = useRef(currentEpisodeIndex);
+  const playbackModeRef = useRef<SourcePlaybackMode>('direct');
+  const originalVideoUrlRef = useRef('');
+  const videoUrlRef = useRef('');
+  const playbackAttemptReporterRef = useLazyRef<PlaybackAttemptReporter>(() =>
+    createPlaybackAttemptReporter({
+      enhancedReportingEnabled: isPlaybackAttemptEnhancedReportingEnabled(),
+    })
+  );
+  const playbackQualityRef = useLazyRef(() => createPlaybackQualityReporter());
+  const qualityFrameCleanupRef = useRef<(() => void) | null>(null);
+  const [playerSetupGeneration, setPlayerSetupGeneration] = useState(0);
+  const [startupPresentation, setStartupPresentation] = useState<
+    null | 'waiting-choice' | 'selecting-source' | 'loading-sources'
+  >(null);
+  const startupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startupDeadlineRef = useRef<number | null>(null);
+  const sourceSelectionGenerationRef = useRef(0);
+  const startupWorkWaitersRef = useRef(new Set<(allowed: boolean) => void>());
+  const startupInitRef = useRef<
+    | ((options?: {
+        retry?: boolean;
+        sourcesOnly?: boolean;
+        recover?: boolean;
+        selectedSource?: SearchResult;
+      }) => void)
+    | null
+  >(null);
+  const sourceTimeoutHandlerRef = useRef<{
+    attemptId: number;
+    sourceKey: string;
+    run: () => void;
+  } | null>(null);
+  const playbackDebugEnabledRef = useRef(false);
+  const playbackAttemptChannelSkipEmittedRef = useRef(false);
+  const playbackDebugLastCanplayRef =
+    useRef<PlaybackDebugCanplaySnapshot | null>(null);
+  const sourceFallbackAttemptedRef = useRef(false);
+  const sourceSwitchSavePendingRef = useRef(false);
+  const endedAutoAdvanceTimerRef = useRef<number | null>(null);
+  /**
+   * Set as soon as video.ended starts saving, before the 1s timer exists.
+   * A manual pick in that gap must not save the finished playhead again.
+   */
+  const endedAutoAdvancePendingRef = useRef(false);
+  /** This playback session confirmed a backward user seek. */
+  const userRewoundRef = useRef(false);
+  /** Bumped on each rewind so an older in-flight save cannot clear a newer one. */
+  const userRewoundGenerationRef = useRef(0);
+  /**
+   * Set when the session episode changes before the player element does.
+   * Heartbeat and pause must not read that element until the new media is ready.
+   */
+  const progressMediaEpochRef = useRef<{
+    episodeIndex: number;
+    ready: boolean;
+  }>({ episodeIndex: 0, ready: true });
+  const episodeMetadataPendingRef = useRef(false);
+  const episodePreviousHlsRef = useRef<Hls | null>(null);
+  const episodeHistoryPendingRef = useRef(false);
+  const skipNextPlayHistoryRef = useRef(false);
+  const historyIntentVersionRef = useRef(0);
+  const historyReadSequenceRef = useRef(0);
+  const sourceDurationBeforeSwitchRef = useRef<number | null>(null);
+  const sourceSwitchAutoPlayPendingRef = useRef(false);
+  const playbackPolicyLogKeysRef = useLazyRef(() => new Set<string>());
+  const playbackPolicyRef = useRef<HlsPlaybackPolicyResult | null>(null);
+  const [playbackDebugEnabled, setPlaybackDebugEnabled] = useState(false);
+  const [playbackDebugCollapsed, setPlaybackDebugCollapsed] = useState(true);
+  const [playbackDebugEvents, setPlaybackDebugEvents] = useState<
+    PlaybackDebugEvent[]
+  >([]);
+
+  // 同步最新值到 refs
+  useEffect(() => {
+    currentSourceRef.current = currentSource;
+    currentIdRef.current = currentId;
+    detailRef.current = detail;
+    currentEpisodeIndexRef.current = currentEpisodeIndex;
+    videoTitleRef.current = videoTitle;
+    videoYearRef.current = videoYear;
+  }, [
+    currentSource,
+    currentId,
+    detail,
+    currentEpisodeIndex,
+    videoTitle,
+    videoYear,
+  ]);
+
+  useEffect(() => {
+    playbackModeRef.current = playbackMode;
+  }, [playbackMode]);
+
+  useEffect(() => {
+    isTvModeRef.current = isTvMode;
+  }, [isTvMode]);
+
+  useEffect(() => {
+    if (!isTvMode || process.env.NODE_ENV !== 'development') return;
+
+    const sessionId = `tv-play-${Date.now().toString(36)}`;
+    const record = (event: Event) => {
+      const player = artPlayerRef.current?.template?.$player as
+        | HTMLElement
+        | undefined;
+      const active = document.activeElement;
+      if (!player) return;
+      void fetch('/api/tv-remote-debug', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId,
+          eventType: `player-${event.type}`,
+          payload: {
+            target:
+              event.target instanceof Element
+                ? event.target.getAttribute('class')
+                : null,
+            active: active?.getAttribute('class'),
+            outline: active ? getComputedStyle(active).outline : null,
+            key: event instanceof KeyboardEvent ? event.key : undefined,
+            keyCode: event instanceof KeyboardEvent ? event.keyCode : undefined,
+            detail: event instanceof MouseEvent ? event.detail : undefined,
+            pointerType:
+              typeof PointerEvent !== 'undefined' &&
+              event instanceof PointerEvent
+                ? event.pointerType
+                : undefined,
+            activating: tvPlayerConfirmInFlightRef.current?.className,
+            controlsVisible: artPlayerRef.current?.controls.show,
+            fullscreen: Boolean(
+              artPlayerRef.current?.fullscreen ||
+                artPlayerRef.current?.fullscreenWeb
+            ),
+            nativeFullscreen: Boolean(artPlayerRef.current?.fullscreen),
+            fullscreenWeb: Boolean(artPlayerRef.current?.fullscreenWeb),
+          },
+        }),
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+    const eventTypes = [
+      'keydown',
+      'keyup',
+      'pointerdown',
+      'pointerup',
+      'touchstart',
+      'touchend',
+      'click',
+      'focusin',
+      'focusout',
+    ];
+    eventTypes.forEach((type) => window.addEventListener(type, record, true));
+    return () =>
+      eventTypes.forEach((type) =>
+        window.removeEventListener(type, record, true)
+      );
+  }, [isTvMode]);
+
+  useEffect(() => {
+    if (!isTvMode) return;
+
+    let pendingRemoteClickTarget: HTMLElement | null = null;
+    const onPointerDown = (event: PointerEvent) => {
+      pendingRemoteClickTarget = resolveTvRemoteClickTarget({
+        pointerType: event.pointerType,
+        activeElement: document.activeElement,
+        eventTarget: event.target,
+      });
+    };
+    const onClick = (event: MouseEvent) => {
+      if (!pendingRemoteClickTarget) {
+        return;
+      }
+      const confirmInFlight = tvPlayerConfirmInFlightRef.current;
+      if (
+        confirmInFlight &&
+        event.target instanceof Node &&
+        confirmInFlight.contains(event.target)
+      ) {
+        return;
+      }
+      const recentConfirm = tvLastPlayerConfirmRef.current;
+      if (
+        event.detail === 0 &&
+        recentConfirm?.target === pendingRemoteClickTarget &&
+        Date.now() - recentConfirm.at < 500
+      ) {
+        pendingRemoteClickTarget = null;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (pendingRemoteClickTarget.dataset.tvPlayerControl === 'true') {
+        const target = pendingRemoteClickTarget;
+        pendingRemoteClickTarget = null;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        target.focus();
+        if (target.getAttribute('role') === 'button') {
+          activateTvPlayerControl(target);
+        }
+        return;
+      }
+      if (event.target === pendingRemoteClickTarget) {
+        const target = pendingRemoteClickTarget;
+        pendingRemoteClickTarget = null;
+        if (target.getAttribute('role') === 'slider') {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+
+      const target = pendingRemoteClickTarget;
+      pendingRemoteClickTarget = null;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      target.focus();
+      target.click();
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof HTMLElement) {
+        event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+    };
+
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('click', onClick, true);
+    window.addEventListener('focusin', onFocusIn, true);
+    return () => {
+      tvLastPlayerConfirmRef.current = null;
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('click', onClick, true);
+      window.removeEventListener('focusin', onFocusIn, true);
+    };
+  }, [isTvMode]);
+
+  useEffect(() => {
+    if (!isTvMode || loading) return;
+
+    const frame = window.requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        document.querySelector<HTMLElement>('[data-tv-primary]')?.focus();
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isTvMode, loading]);
+
+  const isVideoLoadingRef = useRef(true);
+
+  const setPlaybackError = (
+    message: string,
+    kind: PlaybackErrorKind = 'generic'
+  ) => {
+    if (
+      ['waiting-choice', 'selecting-source'].includes(
+        playbackSessionStateRef.current.startup?.status || ''
+      )
+    )
+      return;
+    dispatchPlaybackSessionEvent({
+      type: 'startup.cancel',
+      nowMs: performance.now(),
+    });
+    playbackQualityRef.current.finish('failed');
+    setErrorKind(kind);
+    setError(message);
+    playbackPreparation.markTerminalFailure();
+  };
+
+  useEffect(() => {
+    playbackDebugEnabledRef.current = playbackDebugEnabled;
+  }, [playbackDebugEnabled]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/playback-debug', {
+      cache: 'no-store',
+    })
+      .then((response) => response.json())
+      .then((payload) => {
+        if (!cancelled) {
+          setPlaybackDebugEnabled(Boolean(payload?.enabled));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPlaybackDebugEnabled(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const applyPlaybackMode = (mode: SourcePlaybackMode) => {
+    playbackModeRef.current = mode;
+    dispatchVideoPlaybackUi({ type: 'playbackMode.set', mode });
+  };
+
+  useEffect(() => {
+    videoUrlRef.current = videoUrl;
+  }, [videoUrl]);
+
+  // 总集数
+  const totalEpisodes = detail?.episodes?.length || 0;
+
+  // 用于记录是否需要在播放器 ready 后跳转到指定进度
+  const resumeTimeRef = useRef<number | null>(null);
+  /** Bumped when a new title init replaces an in-flight source preference. */
+  const sourcePreferenceGenerationRef = useRef(0);
+  /**
+   * Owns the batched preference request. Separate from the init effect's
+   * controller so a skipped identity init (URL rewrite) does not abort batches
+   * that are still filling in statuses for the current title.
+   */
+  const sourcePreferenceAbortRef = useRef<AbortController | null>(null);
+  const playbackInitCleanupRef = useRef<(() => void) | null>(null);
+  const sourceDiscoveryIdRef = useRef(0);
+  const resumeEpisodeIndexRef = useRef<number | null>(null);
+  const sourceChangeMediaAttemptRef = useRef<{
+    attemptId: number;
+    episodeIndex: number;
+    sourceKey: string;
+    expectedPlaybackUrl: string | null;
+    manifestReady: boolean;
+    mediaReady: boolean;
+    mediaReadyHls: Hls | null;
+    hls: Hls | null;
+    automatic: boolean;
+    mediaFinalized?: boolean;
+  } | null>(null);
+  const sourceSwitchAutomaticRef = useRef(false);
+  // 上次使用的音量，默认 0.7
+  const lastVolumeRef = useRef<number>(0.7);
+
+  // 换源相关状态
+  const [availableSources, setAvailableSources] = useState<SearchResult[]>([]);
+  const [sourceSearchLoading, setSourceSearchLoading] = useState(false);
+  const [sourceSearchError, setSourceSearchError] = useState<string | null>(
+    null
+  );
+
+  // 优选和测速开关
+  const [optimizationEnabled] = useState<boolean>(() =>
+    readBooleanPreference(playbackPreferences[1])
+  );
+
+  // 保存优选时的测速结果，避免EpisodeSelector重复测速
+  const [precomputedVideoInfo, setPrecomputedVideoInfo] = useState<
+    Map<string, SourceVideoInfo>
+  >(new Map());
+  const [precomputedSourceStatuses, setPrecomputedSourceStatuses] = useState<
+    Map<string, SourceStatus>
+  >(new Map());
+  const [sourceSelectionScores, setSourceSelectionScores] = useState<
+    Map<string, SourceSelectionScore>
+  >(new Map());
+  const availableSourcesRef = useRef<SearchResult[]>([]);
+  const precomputedVideoInfoRef = useLazyRef(
+    () => new Map<string, SourceVideoInfo>()
+  );
+  const precomputedSourceStatusesRef = useLazyRef(
+    () => new Map<string, SourceStatus>()
+  );
+  const sourceSelectionScoresRef = useLazyRef(
+    () => new Map<string, SourceSelectionScore>()
+  );
+  const playbackStartupStartedAtRef = useRef<number | null>(null);
+  const wasPlayingBeforeBackgroundRef = useRef(false);
+  const startupFeedbackSentRef = useRef(false);
+  const waitingRecoveryTimerRef = useRef<number | null>(null);
+  const playbackStarvationRef = useRef(createPlaybackStarvationState());
+  const sourceChangeTimeoutTimerRef = useRef<number | null>(null);
+  const sourceChangeAttemptIdRef = useRef(0);
+  const lastPlaybackFailureFeedbackRef = useRef<{
+    sourceKey: string;
+    sessionError: string;
+    reportedAt: number;
+  } | null>(null);
+  const progressiveSourceProbeTimerRef = useRef<number | null>(null);
+  const progressiveSourceProbeInFlightRef = useRef(false);
+  const progressiveSourceProbeStableStartedAtRef = useRef(0);
+  const progressiveSourceProbeAttemptedKeysRef = useLazyRef(
+    () => new Set<string>()
+  );
+  const autoRecoveredSourceKeysRef = useLazyRef(() => new Set<string>());
+  const playbackSessionStateRef = useLazyRef<PlaybackSessionState>(() =>
+    createInitialPlaybackSessionState({
+      badPoints:
+        typeof window !== 'undefined'
+          ? readPersistedPlaybackBadPoints(window.sessionStorage)
+          : [],
+    })
+  );
+  const systemSeekInFlightRef = useRef(false);
+  /** Set right before ArtPlayer's URL switch pauses the playing video. */
+  const systemPausePendingRef = useRef(false);
+  const hlsAutoSourceSwitchSessionRef = useRef<number | null>(null);
+  const hlsRecoveryStateRef = useRef({
+    stallCount: 0,
+    stallWindowStartedAt: 0,
+    stallWindowCount: 0,
+    networkRecoveryAttempts: 0,
+    mediaRecoveryAttempts: 0,
+    lastErrorAt: 0,
+    lastPlaybackTime: 0,
+    lastProgressAt: 0,
+    healthyWindowStartedAt: 0,
+    healthyWindowStartedTime: 0,
+    lastHealthyProgressAt: 0,
+    lastRecoveryAction: 'ignore' as HlsRecoveryAction,
+    lastRecoveryActionAt: 0,
+    playbackSessionId: 0,
+    userPausedAt: 0,
+    userSeekingAt: 0,
+    seekBufferGraceUntil: 0,
+    manualInteractionUntil: 0,
+    isSeeking: false,
+  });
+  // 折叠状态（仅在 lg 及以上屏幕有效）
+  const [isEpisodeSelectorCollapsed, setIsEpisodeSelectorCollapsed] =
+    useState(false);
+  const [episodeSelectorTab, setEpisodeSelectorTab] = useState<
+    'episodes' | 'sources' | undefined
+  >();
+
+  // 播放进度保存相关
+  const saveIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const lastSaveTimeRef = useRef<number>(0);
+  const lastSavedSnapshotRef = useRef<PlayRecordSaveSnapshot | null>(null);
+
+  const progressSaveRequestIdRef = useRef(0);
+  const appliedProgressSaveRequestIdRef = useRef(0);
+
+  // 播放器时间：高频进度走 ref；调试 UI 由 PlaybackDebugPlayhead 秒级采样
+  const currentPlayTimeRef = useRef(0);
+  const [videoDuration, setVideoDuration] = useState<number>(0);
+
+  const publishPlayTimeForUi = (currentTime: number) => {
+    const epoch = progressMediaEpochRef.current;
+    // The element still belongs to the episode being left until the new one
+    // reaches canplay. Do not republish that playhead onto the new episode.
+    if (!epoch.ready) {
+      return;
+    }
+    currentPlayTimeRef.current = resolveRememberedPlayhead({
+      liveCurrentTime: currentTime,
+      rememberedPlayhead: currentPlayTimeRef.current,
+    });
+  };
+
+  const resetPublishedPlayTime = () => {
+    currentPlayTimeRef.current = 0;
+  };
+
+  // 跳过设置状态
+  const [isSkipSettingMode, setIsSkipSettingMode] = useState<boolean>(false);
+  const castStatusRef = useRef<CastStatus>('idle');
+  // 可撤销自动跳过提示（#36）：短时展示，一键恢复到窗口起点
+  const [adSkipUndoToast, setAdSkipUndoToast] = useState<{
+    windowKey: string;
+    restoreTimeSeconds: number;
+    dismissAfterMs: number;
+  } | null>(null);
+  /** R3 Recovery Disclosure bar — longer-lived than Ad Skip undo (#48). */
+  const [autoSourceSwitchUndoToast, setAutoSourceSwitchUndoToast] = useState<{
+    previousSourceKey: string;
+    currentSourceKey: string;
+    dismissAfterMs: number;
+  } | null>(null);
+  /** In-Player Failure State when the recovery ladder is exhausted (#48). */
+  const [inPlayerFailure, setInPlayerFailure] = useState<{
+    reason: 'recovery-exhausted' | 'source-unavailable-paused';
+    deferred?: boolean;
+  } | null>(null);
+  const [sourceSwitchProgress, setSourceSwitchProgress] = useState<{
+    attempt: number;
+    sourceName: string;
+  } | null>(null);
+  const [adSkipMarkFeedback, setAdSkipMarkFeedback] = useState<string | null>(
+    null
+  );
+  const adSkipUndoDismissTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  const autoSourceSwitchUndoDismissTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  const adSkipMarkFeedbackTimerRef = useRef<ReturnType<
+    typeof setTimeout
+  > | null>(null);
+  const adSkipLoadGenerationRef = useRef(0);
+  const lastLoadedAnalyzerAdSkipSignatureRef = useRef<string | null>(null);
+  // 最近一次媒体播放列表原文：手动标记广告时吸附到结构块边界（#37）
+  const latestMediaPlaylistRef = useRef<{
+    content: string;
+    url: string;
+  } | null>(null);
+  const adSkipUndoToastRef = useRef(adSkipUndoToast);
+  const autoSourceSwitchUndoToastRef = useRef(autoSourceSwitchUndoToast);
+  const adSkipMarkFeedbackRef = useRef(adSkipMarkFeedback);
+  const handleMarkAdSkipRef = useRef<(() => void) | null>(null);
+  const handleUndoAdSkipRef = useRef<(() => void) | null>(null);
+  const handleUndoAutoSourceSwitchRef = useRef<(() => void) | null>(null);
+
+  const clearAdSkipUndoDismissTimer = () => {
+    if (adSkipUndoDismissTimerRef.current) {
+      clearTimeout(adSkipUndoDismissTimerRef.current);
+      adSkipUndoDismissTimerRef.current = null;
+    }
+  };
+
+  const clearAutoSourceSwitchUndoDismissTimer = () => {
+    if (autoSourceSwitchUndoDismissTimerRef.current) {
+      clearTimeout(autoSourceSwitchUndoDismissTimerRef.current);
+      autoSourceSwitchUndoDismissTimerRef.current = null;
+    }
+  };
+
+  function setPlayerUndoBarOpen(
+    el: HTMLElement | undefined,
+    open: boolean
+  ): void {
+    if (!el) return;
+    el.classList.add('player-undo-bar');
+    el.dataset.open = open ? 'true' : 'false';
+    el.setAttribute('aria-hidden', open ? 'false' : 'true');
+  }
+
+  /** Sync mark control + undo/feedback layers inside ArtPlayer (fullscreen-safe). */
+  const syncAdSkipPlayerChrome = () => {
+    const art = artPlayerRef.current;
+    if (!art) {
+      return;
+    }
+    const undoToastVisible = Boolean(adSkipUndoToastRef.current);
+    const autoSwitchUndoVisible = Boolean(autoSourceSwitchUndoToastRef.current);
+    const showMark = shouldShowMarkAdControl({ undoToastVisible });
+    const markEl = art.controls?.markAdSkip as HTMLElement | undefined;
+    if (markEl) {
+      markEl.style.display = showMark ? '' : 'none';
+    }
+    const undoEl = art.layers?.adSkipUndo as HTMLElement | undefined;
+    setPlayerUndoBarOpen(undoEl, undoToastVisible);
+    const autoSwitchUndoEl = art.layers?.autoSourceSwitchUndo as
+      | HTMLElement
+      | undefined;
+    setPlayerUndoBarOpen(autoSwitchUndoEl, autoSwitchUndoVisible);
+    const feedbackEl = art.layers?.adSkipMarkFeedback as
+      | HTMLElement
+      | undefined;
+    if (feedbackEl) {
+      const message = adSkipMarkFeedbackRef.current;
+      const label = feedbackEl.querySelector('[data-ad-skip-feedback]');
+      if (label) {
+        label.textContent = message || '';
+      }
+      feedbackEl.style.display = message ? 'flex' : 'none';
+    }
+  };
+
+  const activateTvPlayerControl = (control: HTMLElement) => {
+    tvPlayerConfirmInFlightRef.current = control;
+    try {
+      resolveTvPlayerActivationTarget(control).click();
+    } finally {
+      tvPlayerConfirmInFlightRef.current = null;
+    }
+    tvLastPlayerConfirmRef.current = { target: control, at: Date.now() };
+  };
+
+  const returnFromTvPlayer = () => {
+    const art = artPlayerRef.current;
+    if (!art) return false;
+    if (art.setting?.show) {
+      const back = (
+        art.template.$player as HTMLElement
+      ).querySelector<HTMLElement>(
+        '.art-setting-panel.art-current .art-setting-item-back'
+      );
+      if (back) activateTvPlayerControl(back);
+      else art.setting.show = false;
+    } else if (art.fullscreenWeb) art.fullscreenWeb = false;
+    else if (art.fullscreen) art.fullscreen = false;
+    else return false;
+    return true;
+  };
+
+  const syncTvPlayerControls = () => {
+    const art = artPlayerRef.current;
+    const player = art?.template?.$player as HTMLElement | undefined;
+    if (!art || !player) return;
+
+    const tvEnabled = isTvModeRef.current;
+    // ArtPlayer moves the player to body for fullscreenWeb.
+    if (tvEnabled) {
+      player.dataset.tvMode = 'true';
+      art.controls.isHover = false;
+    } else {
+      delete player.dataset.tvMode;
+      player
+        .querySelectorAll<HTMLElement>('[data-tv-player-setting]')
+        .forEach((item) => {
+          item.removeAttribute('tabindex');
+          item.removeAttribute('role');
+          delete item.dataset.tvPlayerSetting;
+        });
+    }
+    const controls = player.querySelectorAll<HTMLElement>(
+      '.art-controls .art-control:not(.art-control-time), .art-progress .art-control-progress'
+    );
+
+    controls.forEach((control) => {
+      // Keep remote confirmation in the TV WebView using webpage fullscreen.
+      if (control.classList.contains('art-control-fullscreen')) {
+        control.style.display = tvEnabled ? 'none' : '';
+        if (tvEnabled) {
+          control.tabIndex = -1;
+          control.removeAttribute('role');
+          delete control.dataset.tvPlayerControl;
+          return;
+        }
+      }
+      if (!tvEnabled) {
+        control.removeAttribute('tabindex');
+        control.removeAttribute('role');
+        delete control.dataset.tvPlayerControl;
+        delete control.dataset.tvPrimary;
+        return;
+      }
+
+      const isProgress = control.classList.contains('art-control-progress');
+      control.tabIndex = 0;
+      control.dataset.tvPlayerControl = 'true';
+      control.setAttribute('role', isProgress ? 'slider' : 'button');
+
+      if (isProgress) {
+        const currentTime = Number(art.currentTime || 0);
+        const duration = Number(art.duration || 0);
+        control.setAttribute('aria-label', '播放进度');
+        control.setAttribute('aria-valuemin', '0');
+        control.setAttribute('aria-valuemax', String(Math.max(0, duration)));
+        control.setAttribute(
+          'aria-valuenow',
+          String(Math.min(currentTime, Math.max(0, duration)))
+        );
+        control.setAttribute(
+          'aria-valuetext',
+          `${formatDebugPlaybackTime(currentTime)} / ${formatDebugPlaybackTime(
+            duration
+          )}`
+        );
+      } else if (control.classList.contains('art-control-playAndPause')) {
+        control.setAttribute('aria-label', art.playing ? '暂停' : '播放');
+        control.dataset.tvPrimary = 'true';
+      }
+    });
+
+    if (player.dataset.tvPlayerFocusBound !== 'true') {
+      player.dataset.tvPlayerFocusBound = 'true';
+      const syncSettingsFocus = () => {
+        if (!isTvModeRef.current || !art.setting.show) return;
+        const panel = player.querySelector<HTMLElement>(
+          '.art-setting-panel.art-current'
+        );
+        if (!panel) return;
+        const items = panel.querySelectorAll<HTMLElement>('.art-setting-item');
+        items.forEach((item) => {
+          item.tabIndex = 0;
+          item.dataset.tvPlayerSetting = 'true';
+          item.setAttribute('role', 'button');
+        });
+        if (!panel.contains(document.activeElement)) {
+          (
+            panel.querySelector<HTMLElement>('.art-setting-item.art-current') ||
+            panel.querySelector<HTMLElement>(
+              '.art-setting-item:not(.art-setting-item-back)'
+            )
+          )?.focus();
+        }
+      };
+      const onSetting = (show: boolean) => {
+        if (!isTvModeRef.current) return;
+        if (show) syncSettingsFocus();
+        else if (document.activeElement?.closest('.art-settings')) {
+          player.querySelector<HTMLElement>('.art-control-setting')?.focus();
+        }
+      };
+      // ArtPlayer renders/caches its own submenu panels; only adapt their focus.
+      const settingsObserver = new MutationObserver(syncSettingsFocus);
+      const settings = player.querySelector('.art-settings');
+      if (settings)
+        settingsObserver.observe(settings, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['class'],
+        });
+      art.on('setting', onSetting);
+      const actionSelector =
+        '[data-tv-player-control="true"], [data-tv-player-setting="true"]';
+      const onClick = (event: MouseEvent) => {
+        if (!isTvModeRef.current || event.detail !== 0) return;
+
+        const eventControl = (event.target as HTMLElement).closest<HTMLElement>(
+          actionSelector
+        );
+        if (tvPlayerConfirmInFlightRef.current === eventControl) return;
+
+        const activeControl = (
+          document.activeElement as HTMLElement | null
+        )?.closest<HTMLElement>(actionSelector);
+        const focusedControl =
+          activeControl && player.contains(activeControl)
+            ? activeControl
+            : null;
+        const recentConfirm = tvLastPlayerConfirmRef.current;
+
+        if (
+          focusedControl &&
+          recentConfirm &&
+          (recentConfirm.target === focusedControl ||
+            (focusedControl.dataset.tvPlayerSetting === 'true' &&
+              (recentConfirm.target.dataset.tvPlayerSetting === 'true' ||
+                recentConfirm.target.classList.contains(
+                  'art-control-setting'
+                )))) &&
+          Date.now() - recentConfirm.at < 500
+        ) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
+
+        if (
+          focusedControl?.getAttribute('role') === 'button' &&
+          (eventControl !== focusedControl || event.target === focusedControl)
+        ) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          focusedControl.focus();
+          activateTvPlayerControl(focusedControl);
+          return;
+        }
+
+        if (eventControl?.classList.contains('art-control-progress')) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      };
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (!isTvModeRef.current) return;
+        if (
+          art.setting?.show &&
+          (event.key === 'Enter' || isTvDirectionalKey(event.key))
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          syncSettingsFocus();
+          const items = Array.from(
+            player.querySelectorAll<HTMLElement>(
+              '.art-setting-panel.art-current .art-setting-item'
+            )
+          );
+          const current = document.activeElement as HTMLElement;
+          if (event.key === 'Enter' && items.includes(current)) {
+            activateTvPlayerControl(current);
+            syncSettingsFocus();
+          } else {
+            const direction =
+              event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1;
+            items[
+              Math.max(
+                0,
+                Math.min(items.length - 1, items.indexOf(current) + direction)
+              )
+            ]?.focus();
+          }
+          return;
+        }
+
+        const confirmTarget = resolveTvPlayerConfirmTarget({
+          key: event.key,
+          eventTarget: event.target,
+          activeElement: document.activeElement,
+        });
+        if (confirmTarget) {
+          event.preventDefault();
+          event.stopPropagation();
+          art.controls.show = true;
+          activateTvPlayerControl(confirmTarget);
+          return;
+        }
+
+        if (!isTvDirectionalKey(event.key)) return;
+
+        const focusedElement = document.activeElement as HTMLElement | null;
+        const currentElement =
+          focusedElement && player.contains(focusedElement)
+            ? focusedElement
+            : (event.target as HTMLElement);
+        const progress = currentElement.closest<HTMLElement>(
+          '.art-control-progress[data-tv-player-control="true"]'
+        );
+        const current = currentElement.closest<HTMLElement>(
+          '.art-controls [data-tv-player-control="true"]'
+        );
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+          if (!progress && !current) return;
+          if (!art.fullscreen && !art.fullscreenWeb) {
+            const boundaryTarget =
+              event.key === 'ArrowUp' &&
+              (progress || (!art.controls.show && current))
+                ? document.querySelector<HTMLElement>(
+                    '.ui-tv-nav [data-tv-focus-key]'
+                  )
+                : event.key === 'ArrowDown' &&
+                  (current || (!art.controls.show && progress))
+                ? Array.from(
+                    document.querySelectorAll<HTMLElement>(
+                      '.ui-player-selector [role="tab"][aria-selected="true"], .ui-player-sidebar button[title="显示选集面板"]'
+                    )
+                  ).find(
+                    (candidate) =>
+                      !candidate.closest('.hidden') &&
+                      !candidate.hasAttribute('disabled')
+                  )
+                : null;
+            if (boundaryTarget) {
+              event.preventDefault();
+              event.stopPropagation();
+              boundaryTarget.focus();
+              return;
+            }
+          }
+          if (!art.controls.show) return;
+          if (
+            current &&
+            event.key === 'ArrowDown' &&
+            !art.fullscreen &&
+            !art.fullscreenWeb
+          )
+            return;
+
+          event.preventDefault();
+          event.stopPropagation();
+          const lastButton = tvLastPlayerButtonRef.current;
+          const target =
+            event.key === 'ArrowUp'
+              ? player.querySelector<HTMLElement>('.art-control-progress')
+              : lastButton &&
+                player.contains(lastButton) &&
+                lastButton.dataset.tvPlayerControl === 'true' &&
+                !lastButton.hidden &&
+                lastButton.style.display !== 'none'
+              ? lastButton
+              : player.querySelector<HTMLElement>('.art-control-playAndPause');
+          target?.focus();
+          return;
+        }
+        if (!art.controls.show) return;
+        if (progress) {
+          event.preventDefault();
+          event.stopPropagation();
+          art.currentTime = getTvSeekTime(
+            art.currentTime,
+            art.duration,
+            event.key === 'ArrowLeft' ? -10 : 10
+          );
+          art.controls.show = true;
+          syncTvPlayerControls();
+          return;
+        }
+
+        if (!current) return;
+
+        const target = resolveTvPlayerHorizontalControlTarget({
+          player,
+          current,
+          key: event.key,
+        });
+        if (!target) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+        art.controls.show = true;
+        target.focus();
+      };
+      const onFocusIn = (event: FocusEvent) => {
+        if (!isTvModeRef.current) return;
+
+        const control = (event.target as HTMLElement).closest<HTMLElement>(
+          '[data-tv-player-control="true"]'
+        );
+        if (!control) return;
+
+        tvLastPlayerControlRef.current = control;
+        if (control.getAttribute('role') === 'button') {
+          tvLastPlayerButtonRef.current = control;
+        }
+        // Spatial navigation can focus an icon instead of its highlighted wrapper.
+        if (event.target !== control) control.focus();
+        art.controls.show = true;
+      };
+      const onFocusEscape = (event: FocusEvent) => {
+        if (!isTvModeRef.current || !(event.target instanceof HTMLElement))
+          return;
+        if (document.querySelector('[aria-modal="true"]')) return;
+        const target = event.target;
+        const escapedMenu =
+          art.setting?.show &&
+          !target.closest('.art-settings, .art-control-setting');
+        const escapedFullscreen =
+          (art.fullscreenWeb || art.fullscreen) && !player.contains(target);
+        if (!escapedMenu && !escapedFullscreen) return;
+        event.stopPropagation();
+        // Some TV browsers report Back only by moving focus out of the layer.
+        if (art.setting?.show) {
+          art.setting.show = false;
+          player.querySelector<HTMLElement>('.art-control-setting')?.focus();
+        } else returnFromTvPlayer();
+      };
+
+      player.addEventListener('click', onClick, true);
+      player.addEventListener('keydown', onKeyDown);
+      player.addEventListener('focusin', onFocusIn);
+      document.addEventListener('focusin', onFocusEscape, true);
+      tvPlayerControlCleanupRef.current = () => {
+        settingsObserver.disconnect();
+        art.off('setting', onSetting);
+        player.removeEventListener('click', onClick, true);
+        player.removeEventListener('keydown', onKeyDown);
+        player.removeEventListener('focusin', onFocusIn);
+        document.removeEventListener('focusin', onFocusEscape, true);
+        delete player.dataset.tvPlayerFocusBound;
+      };
+    }
+  };
+
+  const clearTvPlayerControlBindings = () => {
+    tvPlayerControlCleanupRef.current?.();
+    tvPlayerControlCleanupRef.current = null;
+  };
+
+  const syncTvPlayerFullscreenFocus = () => {
+    const art = artPlayerRef.current;
+    const player = art?.template?.$player as HTMLElement | undefined;
+    if (!art || !player) return;
+
+    syncTvPlayerControls();
+    const fullscreen = Boolean(art.fullscreen || art.fullscreenWeb);
+    const wasFullscreen = tvPlayerWasFullscreenRef.current;
+    tvPlayerWasFullscreenRef.current = fullscreen;
+    if (!isTvModeRef.current || fullscreen === wasFullscreen) return;
+
+    if (fullscreen) {
+      const activeElement = document.activeElement as HTMLElement | null;
+      if (
+        activeElement &&
+        activeElement !== document.body &&
+        activeElement !== document.documentElement &&
+        !player.contains(activeElement)
+      ) {
+        tvFullscreenOriginRef.current = activeElement;
+      }
+      const activeControl = activeElement?.closest<HTMLElement>(
+        '[data-tv-player-control="true"]'
+      );
+      const target =
+        (activeControl && player.contains(activeControl)
+          ? activeControl
+          : null) ||
+        (tvLastPlayerControlRef.current?.isConnected
+          ? tvLastPlayerControlRef.current
+          : null) ||
+        player.querySelector<HTMLElement>('.art-control-playAndPause');
+
+      window.requestAnimationFrame(() => {
+        art.controls.show = true;
+        target?.focus();
+      });
+      return;
+    }
+
+    const origin =
+      tvFullscreenOriginRef.current ||
+      player.querySelector<HTMLElement>('.art-control-fullscreenWeb');
+    tvFullscreenOriginRef.current = null;
+    window.requestAnimationFrame(() => {
+      if (origin?.isConnected) origin.focus();
+    });
+  };
+
+  useEffect(() => {
+    syncTvPlayerControls();
+  }, [isTvMode]);
+
+  /** Keep a DOM fallback because ArtPlayer notice can be unreliable on iOS. */
+  const showAdSkipMarkFeedback = (message: string) => {
+    const art = artPlayerRef.current;
+    if (art?.notice) {
+      art.notice.show = message;
+    }
+    setAdSkipMarkFeedback(message);
+    if (adSkipMarkFeedbackTimerRef.current) {
+      clearTimeout(adSkipMarkFeedbackTimerRef.current);
+    }
+    adSkipMarkFeedbackTimerRef.current = setTimeout(() => {
+      setAdSkipMarkFeedback((current) =>
+        current === message ? null : current
+      );
+      adSkipMarkFeedbackTimerRef.current = null;
+    }, 2800);
+  };
+
+  useEffect(() => {
+    return () => {
+      clearAdSkipUndoDismissTimer();
+      clearAutoSourceSwitchUndoDismissTimer();
+      if (adSkipMarkFeedbackTimerRef.current) {
+        clearTimeout(adSkipMarkFeedbackTimerRef.current);
+        adSkipMarkFeedbackTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    adSkipUndoToastRef.current = adSkipUndoToast;
+    syncAdSkipPlayerChrome();
+  }, [adSkipUndoToast]);
+
+  useEffect(() => {
+    autoSourceSwitchUndoToastRef.current = autoSourceSwitchUndoToast;
+    syncAdSkipPlayerChrome();
+  }, [autoSourceSwitchUndoToast]);
+
+  useEffect(() => {
+    adSkipMarkFeedbackRef.current = adSkipMarkFeedback;
+    syncAdSkipPlayerChrome();
+  }, [adSkipMarkFeedback]);
+
+  const artPlayerRef = useRef<any>(null);
+  const artRef = useRef<HTMLDivElement | null>(null);
+  const tvLastPlayerControlRef = useRef<HTMLElement | null>(null);
+  const tvLastPlayerButtonRef = useRef<HTMLElement | null>(null);
+  const tvFullscreenOriginRef = useRef<HTMLElement | null>(null);
+  const tvPlayerWasFullscreenRef = useRef(false);
+  const tvPlayerControlCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    isVideoLoadingRef.current = isVideoLoading;
+  }, [isVideoLoading]);
+
+  useEffect(() => {
+    availableSourcesRef.current = availableSources;
+  }, [availableSources]);
+
+  useEffect(() => {
+    precomputedVideoInfoRef.current = precomputedVideoInfo;
+  }, [precomputedVideoInfo]);
+
+  useEffect(() => {
+    precomputedSourceStatusesRef.current = precomputedSourceStatuses;
+  }, [precomputedSourceStatuses]);
+
+  useEffect(() => {
+    sourceSelectionScoresRef.current = sourceSelectionScores;
+  }, [sourceSelectionScores]);
+
+  useEffect(() => {
+    const nextLedgers = clearAttemptedLedgersOnEpisodeChange({
+      autoRecoveryAttempted: autoRecoveredSourceKeysRef.current,
+      probeSchedulingAttempted: progressiveSourceProbeAttemptedKeysRef.current,
+    });
+    autoRecoveredSourceKeysRef.current = nextLedgers.autoRecoveryAttempted;
+    progressiveSourceProbeAttemptedKeysRef.current =
+      nextLedgers.probeSchedulingAttempted;
+    playbackSessionStateRef.current = {
+      ...playbackSessionStateRef.current,
+      recoveredSourceKeys: new Set(nextLedgers.autoRecoveryAttempted),
+      currentEpisodeIndex,
+    };
+    resetProgressiveSourceProbeStability();
+  }, [currentEpisodeIndex]);
+
+  useEffect(() => {
+    const reporter = playbackAttemptReporterRef.current;
+    const quality = playbackQualityRef.current;
+    const onVisibility = () => {
+      const hidden = document.visibilityState === 'hidden';
+      quality.setHidden(hidden);
+      dispatchPlaybackSessionEvent({
+        type: 'startup.activity',
+        nowMs: performance.now(),
+        hidden,
+      });
+    };
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) quality.setHidden(true);
+      else quality.finish('abandoned');
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      dispatchPlaybackSessionEvent({
+        type: 'startup.cancel',
+        nowMs: performance.now(),
+      });
+      if (startupTimerRef.current != null)
+        clearTimeout(startupTimerRef.current);
+      quality.finish('abandoned');
+      qualityFrameCleanupRef.current?.();
+      const ended = reporter.endAttempt('leave');
+      if (!ended || !playbackDebugEnabledRef.current) {
+        return;
+      }
+      void fetch('/api/playback-debug', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: ended.sessionId,
+          eventType: ended.eventType,
+          sourceKey: ended.sourceKey ?? null,
+          sourceChangeAttemptId: ended.sourceChangeAttemptId,
+          contentKey: ended.contentKey ?? null,
+          episodeIndex: ended.episodeIndex ?? null,
+          runtime: ended.runtime ?? null,
+          details: {
+            message: 'Playback attempt ended on leave',
+            ...ended.details,
+          },
+          userAgent: summarizeUserAgent(
+            typeof navigator !== 'undefined' ? navigator.userAgent : null
+          ),
+        }),
+        keepalive: true,
+      }).catch(() => undefined);
+    };
+  }, []);
+
+  // -----------------------------------------------------------------------------
+  // 工具函数（Utils）
+  // -----------------------------------------------------------------------------
+
+  const getCurrentSourceKey = () =>
+    getSourceIdentityKey(currentSourceRef.current, currentIdRef.current);
+
+  const persistSessionBadPoints = (badPoints: PlaybackBadPoint[]) => {
+    playbackSessionStateRef.current = {
+      ...playbackSessionStateRef.current,
+      badPoints,
+    };
+    if (typeof window !== 'undefined') {
+      writePersistedPlaybackBadPoints(badPoints, window.sessionStorage);
+    }
+  };
+
+  const rememberCurrentPlaybackBadPoint = (
+    timeSeconds: number,
+    sourceKey: string | null = getCurrentSourceKey()
+  ) => {
+    const nextBadPoints = rememberPlaybackBadPoint(
+      playbackSessionStateRef.current.badPoints,
+      {
+        sourceKey,
+        timeSeconds,
+        nowMs: Date.now(),
+      }
+    );
+    persistSessionBadPoints(nextBadPoints);
+    return nextBadPoints;
+  };
+
+  const getRememberedPlayheadSeconds = () =>
+    episodeMetadataPendingRef.current
+      ? 0
+      : Math.max(
+          currentPlayTimeRef.current || 0,
+          hlsRecoveryStateRef.current.lastPlaybackTime || 0
+        );
+
+  const getCurrentVideoSnapshot = (): VideoSnapshot => {
+    const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+    const liveTime = episodeMetadataPendingRef.current
+      ? 0
+      : typeof video?.currentTime === 'number'
+      ? video.currentTime
+      : artPlayerRef.current?.currentTime || 0;
+    // Same-source reload/remount can briefly report 0; keep the last known
+    // mid-playback playhead so R3 auto-switch / restart-load do not seed from 0.
+    const currentTime = resolveRememberedPlayhead({
+      liveCurrentTime: liveTime,
+      rememberedPlayhead: getRememberedPlayheadSeconds(),
+    });
+    const hlsController =
+      (artPlayerRef.current?.video as { hls?: unknown } | undefined)?.hls ||
+      artPlayerRef.current?.hls ||
+      null;
+    return {
+      currentTime,
+      duration:
+        typeof video?.duration === 'number' && Number.isFinite(video.duration)
+          ? video.duration
+          : null,
+      readyState:
+        typeof video?.readyState === 'number' ? video.readyState : null,
+      networkState:
+        typeof video?.networkState === 'number' ? video.networkState : null,
+      paused: typeof video?.paused === 'boolean' ? video.paused : null,
+      ended: typeof video?.ended === 'boolean' ? video.ended : null,
+      playbackUrl: preferLogicalPlaybackUrl(
+        videoUrlRef.current,
+        video?.src,
+        video?.currentSrc
+      ),
+      nearbySegmentDurationSeconds: getNearbyHlsSegmentDurationSeconds(
+        hlsController as Parameters<
+          typeof getNearbyHlsSegmentDurationSeconds
+        >[0],
+        currentTime
+      ),
+    };
+  };
+
+  const getForwardBufferSecondsFromVideo = (video: HTMLVideoElement) => {
+    const buffered = video.buffered;
+    if (!buffered || typeof buffered.length !== 'number') {
+      return 0;
+    }
+    const ranges = Array.from({ length: buffered.length }, (_, index) => ({
+      start: buffered.start(index),
+      end: buffered.end(index),
+    }));
+    return getForwardBufferSeconds(video.currentTime || 0, ranges);
+  };
+
+  /**
+   * Samples whether the current source is feeding too slowly to keep realtime
+   * playback. Returns true once, then the caller switches source. Hard stalls
+   * continue through the existing waiting / HLS error path.
+   */
+  const consumePlaybackStarvation = (video: HTMLVideoElement) => {
+    if (!isPlaybackRecoverySessionAuthorityEnabled()) {
+      return false;
+    }
+    const sample = samplePlaybackStarvation(playbackStarvationRef.current, {
+      nowMs: Date.now(),
+      currentTime: video.currentTime || 0,
+      forwardBufferSeconds: getForwardBufferSecondsFromVideo(video),
+      playbackRate: video.playbackRate,
+      paused: video.paused,
+      seeking: video.seeking || hlsRecoveryStateRef.current.isSeeking,
+      ended: video.ended,
+    });
+    playbackStarvationRef.current = sample.state;
+    if (!sample.starved) {
+      return false;
+    }
+    playbackStarvationRef.current = createPlaybackStarvationState();
+    return true;
+  };
+
+  const buildPlaybackSessionSourceStatuses = (sources: SearchResult[]) => {
+    const statuses = new Map(precomputedSourceStatusesRef.current);
+    sources.forEach((source) => {
+      const sourceKey = getSourceIdentityKey(source.source, source.id);
+      const rememberedStatus = getRememberedSourceStatusForSource(
+        sourceKey,
+        source.episodes || []
+      );
+      const status = resolveSourceStatusEvidence(
+        statuses.get(sourceKey),
+        rememberedStatus
+      );
+      if (status) {
+        statuses.set(sourceKey, status);
+      }
+    });
+    return statuses;
+  };
+
+  const getPlaybackContentKey = () =>
+    buildWatchProgressContentKey({
+      title: videoTitleRef.current || searchTitle || '',
+      year: videoYearRef.current || '',
+    });
+
+  const settleSystemRecoverySeekIfNeeded = () => {
+    if (!isPlaybackRecoverySessionAuthorityEnabled()) {
+      return;
+    }
+    const inFlight = playbackSessionStateRef.current.recoveryInFlight;
+    if (inFlight === 'R1' || inFlight === 'R2') {
+      dispatchPlaybackSessionEvent({
+        type: 'recovery.effectSettled',
+        kind: inFlight,
+        nowMs: Date.now(),
+      });
+      // Defense in depth: if anything still parks on resume after R2, clear it
+      // in the same seeked tick (a second seeked will not fire).
+      if (playbackSessionStateRef.current.recoveryInFlight === 'resume') {
+        dispatchPlaybackSessionEvent({
+          type: 'recovery.effectSettled',
+          kind: 'resume',
+          nowMs: Date.now(),
+        });
+      }
+      return;
+    }
+    if (
+      inFlight === 'resume' ||
+      playbackSessionStateRef.current.recoveryResumeTime != null
+    ) {
+      dispatchPlaybackSessionEvent({
+        type: 'recovery.effectSettled',
+        kind: 'resume',
+        nowMs: Date.now(),
+      });
+    }
+  };
+
+  const applySessionRecoveryResumeTime = (resumeTime: number) => {
+    resumeTimeRef.current = resumeTime;
+    resumeEpisodeIndexRef.current = currentEpisodeIndexRef.current;
+    sourceSwitchSavePendingRef.current = true;
+    const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+    if (video && Number.isFinite(resumeTime) && resumeTime > 0) {
+      systemSeekInFlightRef.current = true;
+      video.currentTime = resumeTime;
+    }
+  };
+
+  const applySessionSameSourceRecover = (
+    effect: Extract<PlaybackSessionEffect, { type: 'sameSourceRecover' }>
+  ) => {
+    const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+    const hls = video?.hls as
+      | {
+          startLoad?: (startPosition?: number) => void;
+          recoverMediaError?: () => void;
+        }
+      | undefined;
+
+    let seeksPlayhead = false;
+    applySameSourceRecoverAction(effect.action, effect.targetTime, {
+      nudgePlayback: (targetTime) => {
+        if (!video) {
+          return;
+        }
+        if (targetTime != null) {
+          systemSeekInFlightRef.current = true;
+          seeksPlayhead = true;
+          video.currentTime = targetTime;
+        } else {
+          seeksPlayhead = tryNudgePlayback(video);
+        }
+        void video.play().catch(() => undefined);
+      },
+      restartLoad: () => {
+        hlsRecoveryStateRef.current.networkRecoveryAttempts += 1;
+        const startPosition = resolveHlsRestartLoadPosition({
+          liveCurrentTime: video?.currentTime,
+          rememberedPlayhead:
+            effect.targetTime ?? getRememberedPlayheadSeconds(),
+        });
+        hls?.startLoad?.(startPosition);
+        void video?.play().catch(() => undefined);
+      },
+      recoverMedia: () => {
+        hlsRecoveryStateRef.current.mediaRecoveryAttempts += 1;
+        hls?.recoverMediaError?.();
+        void video?.play().catch(() => undefined);
+      },
+      resumePlayback: (targetTime) => {
+        if (video && targetTime != null) {
+          systemSeekInFlightRef.current = true;
+          seeksPlayhead = true;
+          video.currentTime = targetTime;
+        } else if (video) {
+          seeksPlayhead = tryNudgePlayback(video);
+        }
+        void video?.play().catch(() => undefined);
+      },
+      escapeBadPoint: (targetTime) => {
+        seeksPlayhead = true;
+        applySessionRecoveryResumeTime(targetTime);
+      },
+    });
+
+    // Seek-based R1/R2 stays in-flight until system seek settles (Ad Skip mutex).
+    // Non-seek actions settle immediately so the ladder can continue.
+    if (!seeksPlayhead) {
+      dispatchPlaybackSessionEvent({
+        type: 'recovery.effectSettled',
+        kind: effect.stage,
+        nowMs: Date.now(),
+      });
+    }
+  };
+
+  const resolveAdSkipWindowByKey = (
+    windowKey: string
+  ): HlsAdSkipWindow | undefined =>
+    playbackSessionStateRef.current.adSkipWindows.find(
+      (window) => getHlsAdSkipWindowKey(window) === windowKey
+    );
+
+  /** Apply the shared seek-based Ad Skip Window on every hls.js platform. */
+  const applyAdSkipSystemSeek = (input: {
+    targetTime: number;
+    windowKey: string;
+    platform: string;
+    reason: 'skip' | 'restore';
+  }) => {
+    const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+    if (!video) {
+      return;
+    }
+    const fromTime = video.currentTime || 0;
+    const skippedWindow = resolveAdSkipWindowByKey(input.windowKey);
+    let purgedBadPointCount = 0;
+
+    // iOS-only symptom, but purging ad-window Bad Points is safe on all runtimes.
+    if (input.reason === 'skip' && skippedWindow) {
+      const before = playbackSessionStateRef.current.badPoints;
+      const after = purgeBadPointsOverlappingAdSkipWindow(before, {
+        startTimeSeconds: skippedWindow.startTimeSeconds,
+        endTimeSeconds: skippedWindow.endTimeSeconds,
+        sourceKey: getCurrentSourceKey(),
+      });
+      purgedBadPointCount = before.length - after.length;
+      if (purgedBadPointCount > 0) {
+        playbackSessionStateRef.current = {
+          ...playbackSessionStateRef.current,
+          badPoints: after,
+        };
+        if (typeof window !== 'undefined') {
+          writePersistedPlaybackBadPoints(after, window.sessionStorage);
+        }
+      }
+    }
+
+    systemSeekInFlightRef.current = true;
+    video.currentTime = input.targetTime;
+    hlsRecoveryStateRef.current.lastPlaybackTime = input.targetTime;
+    clearWaitingRecoveryTimer();
+
+    if (playbackSessionStateRef.current.playbackIntent !== 'user-paused') {
+      void video.play().catch(() => undefined);
+    }
+
+    emitPlaybackDebugLog(
+      input.reason === 'restore' ? 'adSkip.restored' : 'adSkip.completed',
+      input.reason === 'restore'
+        ? '已恢复广告跳过前的播放位置'
+        : '已通过 seek 跳过广告时间窗',
+      {
+        windowKey: input.windowKey,
+        fromTime: Number(fromTime.toFixed(2)),
+        targetTime: Number(input.targetTime.toFixed(2)),
+        platform: input.platform,
+        resumedPlay:
+          playbackSessionStateRef.current.playbackIntent !== 'user-paused',
+        purgedBadPointCount,
+      },
+      {
+        playbackUrl: videoUrlRef.current,
+      }
+    );
+  };
+
+  const persistAdSkipWindowConfirmation = (
+    window: Pick<
+      HlsAdSkipWindow,
+      | 'startTimeSeconds'
+      | 'endTimeSeconds'
+      | 'ruleId'
+      | 'scopeSource'
+      | 'scopeId'
+      | 'scopeEpisodeIndex'
+    >,
+    kind: 'confirm' | 'undo'
+  ) => {
+    const source = currentSourceRef.current;
+    const id = currentIdRef.current;
+    const episodeIndex =
+      window.scopeEpisodeIndex ?? currentEpisodeIndexRef.current;
+    if (!source || !id) {
+      return;
+    }
+    // A window carried from another line or episode must not be confirmed onto
+    // the source that is on screen now.
+    if (
+      (window.scopeSource != null && window.scopeSource !== source) ||
+      (window.scopeId != null && window.scopeId !== id) ||
+      episodeIndex !== currentEpisodeIndexRef.current
+    ) {
+      return;
+    }
+    void recordAdSkipWindowConfirmation({
+      source,
+      id,
+      episodeIndex,
+      window: {
+        startTimeSeconds: window.startTimeSeconds,
+        endTimeSeconds: window.endTimeSeconds,
+        ruleId: window.ruleId,
+      },
+      kind,
+    }).then((saved) => {
+      // D1 missing table / API failure previously failed silently — surface it.
+      if (!saved && kind === 'confirm') {
+        showAdSkipMarkFeedback('已跳过，但未能同步到全站（请稍后重试标记）');
+      }
+    });
+  };
+
+  const dispatchPlaybackSessionEvent = (
+    event: Parameters<typeof reducePlaybackSession>[1]
+  ) => {
+    if (!event.type.startsWith('startup.')) {
+      dispatchPlaybackSessionEvent({
+        type: 'startup.tick',
+        nowMs: performance.now(),
+        snapshot: getCurrentVideoSnapshot(),
+      });
+    }
+    if (
+      event.type === 'user.pause' ||
+      event.type === 'user.switchEpisode' ||
+      event.type === 'user.switchSource' ||
+      (event.type === 'user.seekStarted' && event.confirmedUserGesture === true)
+    ) {
+      historyIntentVersionRef.current += 1;
+      episodeHistoryPendingRef.current = false;
+    }
+    const previousStartup = playbackSessionStateRef.current.startup;
+    const previousBadPoints = playbackSessionStateRef.current.badPoints;
+    const result = reducePlaybackSession(
+      playbackSessionStateRef.current,
+      event
+    );
+    playbackSessionStateRef.current = result.state;
+    if (
+      event.type === 'startup.started' ||
+      event.type === 'startup.retry' ||
+      event.type === 'startup.cancel' ||
+      event.type === 'startup.chooseSource' ||
+      result.effects.some((effect) => effect.type === 'startupBudgetExhausted')
+    )
+      sourceSelectionGenerationRef.current += 1;
+    autoRecoveredSourceKeysRef.current = new Set(
+      result.state.recoveredSourceKeys
+    );
+    if (result.state.badPoints !== previousBadPoints) {
+      if (typeof window !== 'undefined') {
+        writePersistedPlaybackBadPoints(
+          result.state.badPoints,
+          window.sessionStorage
+        );
+      }
+    }
+
+    executePlaybackSessionEffects(result.effects, {
+      onStartupBudgetExhausted: () => stopStartupForChoice(),
+      onStartupSourceTimeout: (effect) => {
+        const pending = sourceTimeoutHandlerRef.current;
+        if (
+          pending?.attemptId === effect.attemptId &&
+          pending.sourceKey === effect.sourceKey
+        )
+          pending.run();
+      },
+      onSwitchSource: () => {
+        const errorType =
+          event.type === 'recovery.runtimeEvidence'
+            ? event.evidence.hls?.errorType
+            : null;
+        playbackQualityRef.current.sourceFailed(
+          errorType === 'mediaError'
+            ? 'media-error'
+            : errorType === 'networkError'
+            ? 'network-error'
+            : 'failed'
+        );
+        // Callers that need auto-switch consume switchSource from the result.
+      },
+      onSameSourceRecover: (effect) => {
+        applySessionSameSourceRecover(effect);
+      },
+      onApplyRecoveryResume: (effect) => {
+        applySessionRecoveryResumeTime(effect.resumeTime);
+      },
+      onCancelAdSkip: () => {
+        // Session already emits adSkip.cancelled via emitDebugEvent.
+      },
+      onEmitDebugEvent: (effect) => {
+        emitPlaybackDebugLog(effect.eventType, effect.message, effect.details);
+      },
+      onSkipAdWindow: (effect) => {
+        // 全平台统一：Ad Skip Window 一律通过 seek 跳过（退役物理删分片）。
+        applyAdSkipSystemSeek({
+          targetTime: effect.targetTime,
+          windowKey: effect.windowKey,
+          platform: effect.platform,
+          reason: 'skip',
+        });
+      },
+      onShowAdSkipUndo: (effect) => {
+        clearAdSkipUndoDismissTimer();
+        setAdSkipUndoToast({
+          windowKey: effect.windowKey,
+          restoreTimeSeconds: effect.restoreTimeSeconds,
+          dismissAfterMs: effect.dismissAfterMs,
+        });
+        adSkipUndoDismissTimerRef.current = setTimeout(() => {
+          setAdSkipUndoToast((current) =>
+            current?.windowKey === effect.windowKey ? null : current
+          );
+          adSkipUndoDismissTimerRef.current = null;
+          // Keep Session recoverableAdSkip aligned with toast lifetime.
+          dispatchPlaybackSessionEvent({
+            type: 'adSkipUndo.dismissed',
+            windowKey: effect.windowKey,
+          });
+          // Un-undone auto-skip / confirm: persist for crowd reuse (#38).
+          // user-mark already persisted on mark — skip double-count.
+          const window = resolveAdSkipWindowByKey(effect.windowKey);
+          if (window && window.origin !== 'user-mark') {
+            persistAdSkipWindowConfirmation(window, 'confirm');
+          }
+        }, effect.dismissAfterMs);
+      },
+      onRestoreAdSkipWindow: (effect) => {
+        applyAdSkipSystemSeek({
+          targetTime: effect.targetTime,
+          windowKey: effect.windowKey,
+          platform: getPlaybackRuntimePlatform(),
+          reason: 'restore',
+        });
+        clearAdSkipUndoDismissTimer();
+        setAdSkipUndoToast(null);
+      },
+      onShowAutoSourceSwitchUndo: (effect) => {
+        clearAutoSourceSwitchUndoDismissTimer();
+        setInPlayerFailure(null);
+        setAutoSourceSwitchUndoToast({
+          previousSourceKey: effect.previousSourceKey,
+          currentSourceKey: effect.currentSourceKey,
+          dismissAfterMs: effect.dismissAfterMs,
+        });
+        autoSourceSwitchUndoDismissTimerRef.current = setTimeout(() => {
+          setAutoSourceSwitchUndoToast((current) =>
+            current?.previousSourceKey === effect.previousSourceKey
+              ? null
+              : current
+          );
+          autoSourceSwitchUndoDismissTimerRef.current = null;
+          dispatchPlaybackSessionEvent({
+            type: 'autoSourceSwitchUndo.dismissed',
+            previousSourceKey: effect.previousSourceKey,
+          });
+        }, effect.dismissAfterMs);
+      },
+      onRestoreAutoSourceSwitch: (effect) => {
+        clearAutoSourceSwitchUndoDismissTimer();
+        setAutoSourceSwitchUndoToast(null);
+        const previous = availableSourcesRef.current.find(
+          (source) => `${source.source}-${source.id}` === effect.sourceKey
+        );
+        if (!previous) {
+          return;
+        }
+        if (effect.resumeTime != null) {
+          resumeTimeRef.current = effect.resumeTime;
+          resumeEpisodeIndexRef.current = currentEpisodeIndexRef.current;
+        }
+        void handleSourceChange(previous.source, previous.id, previous.title, {
+          autoRecovery: false,
+          resumeTime: effect.resumeTime,
+          reason: '撤销自动切源',
+          autoPlayAfterReady: true,
+        });
+      },
+      onShowInPlayerFailure: (effect) => {
+        playbackQualityRef.current.finish('failed');
+        clearAutoSourceSwitchUndoDismissTimer();
+        setAutoSourceSwitchUndoToast(null);
+        playbackPreparation.markTerminalFailure();
+        const video = artPlayerRef.current?.video as
+          | HTMLVideoElement
+          | undefined;
+        const deferred = Boolean(
+          effect.reason === 'recovery-exhausted' &&
+            progressMediaEpochRef.current.ready &&
+            video &&
+            !video.paused &&
+            !video.ended &&
+            !video.seeking &&
+            video.readyState >= 3 &&
+            getForwardBufferSecondsFromVideo(video) > 0.25
+        );
+        setInPlayerFailure({ reason: effect.reason, deferred });
+      },
+    });
+
+    // Windows reload / undo / toast dismiss clear Session recoverable — drop UI.
+    if (!result.state.recoverableAdSkip) {
+      clearAdSkipUndoDismissTimer();
+      setAdSkipUndoToast((current) => (current ? null : current));
+    }
+    if (!result.state.recoverableAutoSourceSwitch) {
+      clearAutoSourceSwitchUndoDismissTimer();
+      setAutoSourceSwitchUndoToast((current) => (current ? null : current));
+    }
+
+    const startup = playbackSessionStateRef.current.startup;
+    if (
+      previousStartup?.status !== startup?.status ||
+      previousStartup?.mode !== startup?.mode
+    ) {
+      setStartupPresentation(
+        startup?.status === 'waiting-choice'
+          ? 'waiting-choice'
+          : startup?.status === 'selecting-source'
+          ? 'selecting-source'
+          : startup?.status === 'active' && startup.mode === 'sources-only'
+          ? 'loading-sources'
+          : null
+      );
+    }
+    armStartupTimer();
+    if (isStartupWorkAllowed(playbackSessionStateRef.current)) {
+      startupWorkWaitersRef.current.forEach((resolve) => resolve(true));
+      startupWorkWaitersRef.current.clear();
+    }
+    return result;
+  };
+
+  const armStartupTimer = () => {
+    const startup = playbackSessionStateRef.current.startup;
+    const running =
+      startup?.status === 'active' &&
+      !startup.hidden &&
+      !startup.paused &&
+      !startup.autoplayBlocked;
+    const deadline = running
+      ? startup.lastTickMs +
+        Math.max(
+          0,
+          Math.min(
+            STARTUP_BUDGET_MS - startup.activeWaitMs,
+            startup.sourceClockRunning
+              ? STARTUP_SOURCE_TIMEOUT_MS - startup.sourceWaitMs
+              : Infinity
+          )
+        )
+      : null;
+    if (deadline === startupDeadlineRef.current) return;
+    if (startupTimerRef.current != null) clearTimeout(startupTimerRef.current);
+    startupTimerRef.current = null;
+    startupDeadlineRef.current = deadline;
+    if (deadline != null)
+      startupTimerRef.current = setTimeout(() => {
+        startupDeadlineRef.current = null;
+        startupTimerRef.current = null;
+        dispatchPlaybackSessionEvent({
+          type: 'startup.tick',
+          nowMs: performance.now(),
+          snapshot: getCurrentVideoSnapshot(),
+        });
+      }, Math.max(0, deadline - performance.now()));
+  };
+
+  const canStartStartupWork = () => {
+    dispatchPlaybackSessionEvent({
+      type: 'startup.tick',
+      nowMs: performance.now(),
+      snapshot: getCurrentVideoSnapshot(),
+    });
+    return isStartupWorkAllowed(playbackSessionStateRef.current);
+  };
+
+  const waitForStartupWork = () => {
+    if (canStartStartupWork()) return Promise.resolve(true);
+    if (playbackSessionStateRef.current.startup?.status !== 'active')
+      return Promise.resolve(false);
+    return new Promise<boolean>((resolve) =>
+      startupWorkWaitersRef.current.add(resolve)
+    );
+  };
+
+  const canApplyStartupResult = () => {
+    dispatchPlaybackSessionEvent({
+      type: 'startup.tick',
+      nowMs: performance.now(),
+      snapshot: getCurrentVideoSnapshot(),
+    });
+    const startup = playbackSessionStateRef.current.startup;
+    return (
+      !startup ||
+      startup.status === 'succeeded' ||
+      (startup.status === 'active' && startup.mode === 'play')
+    );
+  };
+
+  const stopStartupForChoice = () => {
+    startupWorkWaitersRef.current.forEach((resolve) => resolve(false));
+    startupWorkWaitersRef.current.clear();
+    playbackQualityRef.current.budgetExhausted();
+    playbackInitCleanupRef.current?.();
+    sourcePreferenceAbortRef.current?.abort();
+    sourcePreferenceGenerationRef.current += 1;
+    qualityFrameCleanupRef.current?.();
+    clearWaitingRecoveryTimer();
+    clearSourceChangeTimeoutTimer();
+    sourceTimeoutHandlerRef.current = null;
+    clearProgressiveSourceProbeTimer();
+    clearEndedAutoAdvanceTimer();
+    const resume =
+      resumeTimeRef.current ?? getCurrentVideoSnapshot().currentTime;
+    if (resume > 0) {
+      resumeTimeRef.current = resume;
+      resumeEpisodeIndexRef.current = currentEpisodeIndexRef.current;
+    }
+    progressMediaEpochRef.current.ready = false;
+    sourceSwitchSavePendingRef.current = false;
+    sourceSwitchAutoPlayPendingRef.current = false;
+    sourceChangeMediaAttemptRef.current = null;
+    startHlsPlaybackSession();
+    const player = artPlayerRef.current;
+    if (player?.fullscreenWeb) player.fullscreenWeb = false;
+    if (player?.fullscreen) player.fullscreen = false;
+    const video = player?.video as HTMLVideoElement | undefined;
+    if (video) {
+      systemPausePendingRef.current = video.paused === false;
+      stopVideoElementLoading(video);
+    }
+    setSourceSearchLoading(false);
+    dispatchVideoPlaybackUi({ type: 'loading.end' });
+    setInPlayerFailure(null);
+    setSourceSwitchProgress(null);
+    playbackPreparation.markTerminalFailure();
+  };
+
+  /** Load shared persisted windows and merge with analyzer seeds (#38). */
+  const loadMergedAdSkipWindows = async (
+    analyzerWindows: HlsAdSkipWindow[]
+  ) => {
+    const generation = ++adSkipLoadGenerationRef.current;
+    const source = currentSourceRef.current;
+    const id = currentIdRef.current;
+    const episodeIndex = currentEpisodeIndexRef.current;
+
+    let persisted: PersistedAdSkipWindow[] = [];
+    if (source && id) {
+      try {
+        const config = await getAdSkipConfig(source, id, episodeIndex);
+        persisted = config?.windows ?? [];
+      } catch {
+        persisted = [];
+      }
+    }
+
+    if (
+      generation !== adSkipLoadGenerationRef.current ||
+      currentSourceRef.current !== source ||
+      currentIdRef.current !== id ||
+      currentEpisodeIndexRef.current !== episodeIndex
+    ) {
+      return;
+    }
+
+    dispatchPlaybackSessionEvent({
+      type: 'adSkipWindows.loaded',
+      windows: mergeAdSkipWindowsForLoad({
+        persisted,
+        analyzer: analyzerWindows,
+      }).map((window) => ({
+        ...window,
+        scopeSource: source,
+        scopeId: id,
+        scopeEpisodeIndex: episodeIndex,
+      })),
+    });
+  };
+
+  const handleUndoAdSkip = () => {
+    if (!adSkipUndoToast) {
+      return;
+    }
+    const window = resolveAdSkipWindowByKey(adSkipUndoToast.windowKey);
+    dispatchPlaybackSessionEvent({
+      type: 'user.undoAdSkip',
+      windowKey: adSkipUndoToast.windowKey,
+      nowMs: Date.now(),
+    });
+    if (window) {
+      persistAdSkipWindowConfirmation(window, 'undo');
+    }
+  };
+
+  const handleUndoAutoSourceSwitch = () => {
+    if (!autoSourceSwitchUndoToast) {
+      return;
+    }
+    dispatchPlaybackSessionEvent({
+      type: 'user.undoAutoSourceSwitch',
+      previousSourceKey: autoSourceSwitchUndoToast.previousSourceKey,
+      nowMs: Date.now(),
+    });
+  };
+
+  const handleMarkAdSkip = () => {
+    const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+    const playlist = latestMediaPlaylistRef.current;
+    const clickTimeSeconds = video?.currentTime ?? currentPlayTimeRef.current;
+    if (!playlist?.content || !Number.isFinite(clickTimeSeconds)) {
+      showAdSkipMarkFeedback('暂无法标记：播放列表尚未就绪');
+      emitPlaybackDebugLog('adSkip.mark-miss', '手动标记广告缺少播放列表', {
+        clickTimeSeconds,
+        hasPlaylist: Boolean(playlist?.content),
+      });
+      return;
+    }
+
+    const snapped = snapClickToAdStructureBlock(
+      playlist.content,
+      clickTimeSeconds,
+      playlist.url
+    );
+    if (!snapped) {
+      showAdSkipMarkFeedback('当前位置不在可识别的广告结构块内');
+      emitPlaybackDebugLog(
+        'adSkip.mark-miss',
+        '手动标记广告未命中结构块（弱信号）',
+        {
+          clickTimeSeconds,
+          playlistUrl: playlist.url,
+        }
+      );
+      return;
+    }
+
+    const platform = getPlaybackRuntimePlatform();
+    const markedWindow = {
+      ...toUserMarkAdSkipWindow(snapped),
+      scopeSource: currentSourceRef.current,
+      scopeId: currentIdRef.current,
+      scopeEpisodeIndex: currentEpisodeIndexRef.current,
+    };
+    dispatchPlaybackSessionEvent({
+      type: 'user.markAdSkip',
+      nowMs: Date.now(),
+      platform,
+      window: markedWindow,
+    });
+    persistAdSkipWindowConfirmation(markedWindow, 'confirm');
+    showAdSkipMarkFeedback('已标记并跳过广告');
+  };
+
+  useEffect(() => {
+    handleMarkAdSkipRef.current = handleMarkAdSkip;
+    handleUndoAdSkipRef.current = handleUndoAdSkip;
+    handleUndoAutoSourceSwitchRef.current = handleUndoAutoSourceSwitch;
+  });
+
+  const syncPlaybackSessionSources = () => {
+    const sources = availableSourcesRef.current;
+    dispatchPlaybackSessionEvent({
+      type: 'sources.loaded',
+      sources,
+      currentSourceKey: getCurrentSourceKey(),
+      currentEpisodeIndex: currentEpisodeIndexRef.current,
+      contentKey: getPlaybackContentKey(),
+      sourceStatuses: buildPlaybackSessionSourceStatuses(sources),
+      sourceScores: sourceSelectionScoresRef.current,
+      measuredVideoInfo: precomputedVideoInfoRef.current,
+      recoveredSourceKeys: autoRecoveredSourceKeysRef.current,
+    });
+  };
+
+  const updateSourceSelectionScores = (
+    sources: SearchResult[],
+    statuses: Map<string, SourceStatus>,
+    measured: Map<string, SourceVideoInfo>
+  ) => {
+    const nextScores = buildSourceSelectionScores({
+      sources,
+      statuses,
+      measured,
+      currentEpisodeIndex: currentEpisodeIndexRef.current,
+      getSourceKey: (source) => getSourceIdentityKey(source.source, source.id),
+    });
+    sourceSelectionScoresRef.current = nextScores;
+    setSourceSelectionScores(new Map(nextScores));
+    return nextScores;
+  };
+
+  function scheduleSourceChangeTimeout({
+    source,
+    targetIndex,
+    resumeTime,
+    reason,
+    playbackUrl,
+    reusePendingAttempt = false,
+  }: {
+    source: SearchResult;
+    targetIndex: number;
+    resumeTime: number | null;
+    reason?: string;
+    playbackUrl?: string;
+    reusePendingAttempt?: boolean;
+  }) {
+    clearSourceChangeTimeoutTimer();
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const timeoutSourceKey = getSourceIdentityKey(source.source, source.id);
+    const pendingAttempt = sourceChangeMediaAttemptRef.current;
+    const reuse =
+      reusePendingAttempt &&
+      pendingAttempt &&
+      !pendingAttempt.mediaFinalized &&
+      pendingAttempt.sourceKey === timeoutSourceKey &&
+      pendingAttempt.episodeIndex === targetIndex;
+    let timeoutAttemptId: number;
+    if (reuse) {
+      timeoutAttemptId = pendingAttempt.attemptId;
+      pendingAttempt.expectedPlaybackUrl =
+        playbackUrl || pendingAttempt.expectedPlaybackUrl;
+    } else {
+      qualityFrameCleanupRef.current?.();
+      const sourceAttempt =
+        playbackAttemptReporterRef.current.beginSourceAttempt({
+          sourceKey: timeoutSourceKey,
+          reason: sourceSwitchAutomaticRef.current ? 'auto' : 'manual',
+          episodeIndex: targetIndex,
+          runtime: playbackPolicyRef.current?.runtime || null,
+          contentKey: getPlaybackContentKey(),
+        });
+      publishPlaybackAttemptEvent(sourceAttempt, 'Source change started');
+      timeoutAttemptId = sourceAttempt.sourceChangeAttemptId || 1;
+      sourceChangeMediaAttemptRef.current = {
+        attemptId: timeoutAttemptId,
+        episodeIndex: targetIndex,
+        sourceKey: timeoutSourceKey,
+        expectedPlaybackUrl: playbackUrl || null,
+        manifestReady: false,
+        mediaReady: false,
+        mediaReadyHls: null,
+        hls: null,
+        automatic: sourceSwitchAutomaticRef.current,
+      };
+      playbackQualityRef.current.beginSource({
+        attemptId: timeoutAttemptId,
+        sourceKey: timeoutSourceKey,
+        episodeIndex: targetIndex,
+        contentKey: getPlaybackContentKey(),
+        reason: sourceSwitchAutomaticRef.current
+          ? 'auto'
+          : timeoutAttemptId === 1
+          ? 'initial'
+          : 'manual',
+      });
+    }
+    sourceChangeAttemptIdRef.current = timeoutAttemptId;
+    dispatchPlaybackSessionEvent({
+      type: 'sourceChange.started',
+      attemptId: timeoutAttemptId,
+      sourceKey: timeoutSourceKey,
+    });
+
+    const onSourceTimeout = () => {
+      sourceChangeTimeoutTimerRef.current = null;
+      if (!canStartStartupWork()) return;
+      if (
+        !shouldIgnoreSourceChangeTimeout({
+          attemptId: timeoutAttemptId,
+          currentAttemptId: sourceChangeAttemptIdRef.current,
+          isVideoLoading: isVideoLoadingRef.current,
+          timeoutSourceKey,
+          currentSourceKey: getCurrentSourceKey(),
+        })
+      )
+        playbackQualityRef.current.sourceFailed('source-timeout');
+      syncPlaybackSessionSources();
+      const timeoutResult = dispatchPlaybackSessionEvent({
+        type: 'timer.sourceChangeTimeout',
+        attemptId: timeoutAttemptId,
+        sourceKey: timeoutSourceKey,
+        nowMs: Date.now(),
+        snapshot: getCurrentVideoSnapshot(),
+      });
+
+      if (
+        shouldIgnoreSourceChangeTimeout({
+          attemptId: timeoutAttemptId,
+          currentAttemptId: sourceChangeAttemptIdRef.current,
+          isVideoLoading: isVideoLoadingRef.current,
+          timeoutSourceKey,
+          currentSourceKey: getCurrentSourceKey(),
+        })
+      ) {
+        return;
+      }
+
+      reportCurrentPlaybackFailureFeedback('source-change-timeout', {
+        force: true,
+      });
+      dispatchVideoPlaybackUi({ type: 'loading.end' });
+      emitPlaybackDebugLog(
+        'switch-source-timeout',
+        '播放源换源后长时间未进入可播放状态',
+        {
+          reason,
+          sourceKey: timeoutSourceKey,
+          source: source.source,
+          id: source.id,
+          currentEpisodeIndex: targetIndex,
+          resumeTime,
+          runtime: playbackPolicyRef.current?.runtime,
+          recoveryProfile: playbackPolicyRef.current?.recoveryProfile,
+        }
+      );
+
+      const switchEffect = timeoutResult.effects.find(
+        (
+          effect
+        ): effect is Extract<PlaybackSessionEffect, { type: 'switchSource' }> =>
+          effect.type === 'switchSource'
+      );
+      if (switchEffect) {
+        void runAutoRecoverySourceSwitch(
+          switchEffect,
+          '播放源加载超时，自动切换到其他播放源'
+        );
+        return;
+      }
+      if (
+        timeoutResult.effects.some(
+          (effect) => effect.type === 'showInPlayerFailure'
+        )
+      ) {
+        return;
+      }
+
+      if (timeoutResult.state.deferredSourceRecovery) return;
+      void trySwitchToNextAvailableSource(
+        '播放源加载超时，自动切换到其他播放源'
+      );
+    };
+    sourceTimeoutHandlerRef.current = {
+      attemptId: timeoutAttemptId,
+      sourceKey: timeoutSourceKey,
+      run: onSourceTimeout,
+    };
+    if (playbackSessionStateRef.current.startup?.status === 'active')
+      armStartupTimer();
+    else
+      sourceChangeTimeoutTimerRef.current = window.setTimeout(
+        onSourceTimeout,
+        SOURCE_CHANGE_TIMEOUT_MS
+      );
+  }
+
+  const getCurrentPlaybackDomain = () => {
+    const directUrl = originalVideoUrlRef.current;
+    if (!directUrl) {
+      return null;
+    }
+
+    try {
+      return new URL(directUrl).hostname.toLowerCase();
+    } catch {
+      return null;
+    }
+  };
+
+  const clearWaitingRecoveryTimer = () => {
+    if (
+      typeof window !== 'undefined' &&
+      waitingRecoveryTimerRef.current !== null
+    ) {
+      window.clearTimeout(waitingRecoveryTimerRef.current);
+      waitingRecoveryTimerRef.current = null;
+    }
+  };
+
+  const clearSourceChangeTimeoutTimer = () => {
+    if (
+      typeof window !== 'undefined' &&
+      sourceChangeTimeoutTimerRef.current !== null
+    ) {
+      window.clearTimeout(sourceChangeTimeoutTimerRef.current);
+      sourceChangeTimeoutTimerRef.current = null;
+    }
+  };
+
+  const clearProgressiveSourceProbeTimer = () => {
+    if (
+      typeof window !== 'undefined' &&
+      progressiveSourceProbeTimerRef.current !== null
+    ) {
+      window.clearTimeout(progressiveSourceProbeTimerRef.current);
+      progressiveSourceProbeTimerRef.current = null;
+    }
+  };
+
+  const resetProgressiveSourceProbeStability = () => {
+    clearProgressiveSourceProbeTimer();
+    progressiveSourceProbeStableStartedAtRef.current = 0;
+  };
+
+  const resetHlsRecoveryCounters = () => {
+    clearWaitingRecoveryTimer();
+    clearSourceChangeTimeoutTimer();
+    resetProgressiveSourceProbeStability();
+    hlsRecoveryStateRef.current.stallCount = 0;
+    hlsRecoveryStateRef.current.stallWindowStartedAt = 0;
+    hlsRecoveryStateRef.current.stallWindowCount = 0;
+    hlsRecoveryStateRef.current.networkRecoveryAttempts = 0;
+    hlsRecoveryStateRef.current.mediaRecoveryAttempts = 0;
+    hlsRecoveryStateRef.current.lastErrorAt = 0;
+    hlsRecoveryStateRef.current.lastPlaybackTime = 0;
+    hlsRecoveryStateRef.current.lastProgressAt = 0;
+    hlsRecoveryStateRef.current.healthyWindowStartedAt = 0;
+    hlsRecoveryStateRef.current.healthyWindowStartedTime = 0;
+    hlsRecoveryStateRef.current.lastHealthyProgressAt = 0;
+    hlsRecoveryStateRef.current.lastRecoveryAction = 'ignore';
+    hlsRecoveryStateRef.current.lastRecoveryActionAt = 0;
+    hlsRecoveryStateRef.current.userPausedAt = 0;
+    hlsRecoveryStateRef.current.userSeekingAt = 0;
+    hlsRecoveryStateRef.current.seekBufferGraceUntil = 0;
+    hlsRecoveryStateRef.current.manualInteractionUntil = 0;
+    hlsRecoveryStateRef.current.isSeeking = false;
+    playbackStarvationRef.current = createPlaybackStarvationState();
+  };
+
+  const startHlsPlaybackSession = () => {
+    clearWaitingRecoveryTimer();
+    resetProgressiveSourceProbeStability();
+    const state = hlsRecoveryStateRef.current;
+    state.playbackSessionId += 1;
+    state.userPausedAt = 0;
+    state.userSeekingAt = 0;
+    state.seekBufferGraceUntil = 0;
+    state.manualInteractionUntil = 0;
+    state.isSeeking = false;
+    playbackStarvationRef.current = createPlaybackStarvationState();
+  };
+
+  const markHlsUserPause = (currentTime?: number) => {
+    playbackStarvationRef.current = createPlaybackStarvationState();
+    // iOS pauses MMS media while locking/backgrounding. That browser pause is
+    // not user intent; preserving `playing` lets the foreground wake-up run.
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'hidden' &&
+      playbackPolicyRef.current?.disableRemotePlayback === true &&
+      playbackSessionStateRef.current.playbackIntent === 'playing'
+    ) {
+      wasPlayingBeforeBackgroundRef.current = true;
+      clearWaitingRecoveryTimer();
+      resetProgressiveSourceProbeStability();
+      return;
+    }
+
+    if (
+      !isStartupWorkAllowed(playbackSessionStateRef.current) &&
+      playbackSessionStateRef.current.startup?.status !== 'active'
+    )
+      return;
+    playbackQualityRef.current.setPaused(true);
+    dispatchPlaybackSessionEvent({
+      type: 'startup.activity',
+      nowMs: performance.now(),
+      paused: true,
+    });
+    const now = Date.now();
+    dispatchPlaybackSessionEvent({ type: 'user.pause' });
+    const state = hlsRecoveryStateRef.current;
+    clearWaitingRecoveryTimer();
+    state.userPausedAt = now;
+    state.manualInteractionUntil = now + HLS_MANUAL_INTERACTION_GRACE_MS;
+    state.isSeeking = false;
+    state.seekBufferGraceUntil = 0;
+    resetHlsStallWindow('user-pause', currentTime);
+  };
+
+  const markHlsUserPlay = () => {
+    if (
+      ['waiting-choice', 'selecting-source'].includes(
+        playbackSessionStateRef.current.startup?.status || ''
+      )
+    )
+      return;
+    playbackQualityRef.current.setPaused(false);
+    dispatchPlaybackSessionEvent({
+      type: 'startup.activity',
+      nowMs: performance.now(),
+      paused: false,
+      autoplayBlocked: false,
+    });
+    const now = Date.now();
+    setInPlayerFailure((failure) =>
+      failure?.reason === 'source-unavailable-paused' ? null : failure
+    );
+    dispatchPlaybackSessionEvent({ type: 'user.play' });
+    const state = hlsRecoveryStateRef.current;
+    clearWaitingRecoveryTimer();
+    state.userPausedAt = 0;
+    state.manualInteractionUntil = now + HLS_MANUAL_INTERACTION_GRACE_MS;
+    // A source switch already chose its same-episode resume position.
+    if (skipNextPlayHistoryRef.current) {
+      if (sourceChangeMediaAttemptRef.current) return;
+      skipNextPlayHistoryRef.current = false;
+      return;
+    }
+    void adoptFurtherServerPlayhead();
+  };
+
+  const adoptFurtherServerPlayhead = async () => {
+    if (userRewoundRef.current || !progressMediaEpochRef.current.ready) {
+      return;
+    }
+    const player = artPlayerRef.current;
+    const source = currentSourceRef.current;
+    const id = currentIdRef.current;
+    if (!player || !source || !id) {
+      return;
+    }
+    const episodeIndex = currentEpisodeIndexRef.current;
+    const livePlayTime = player.currentTime || 0;
+    const mediaEpoch = progressMediaEpochRef.current;
+    const sessionId = hlsRecoveryStateRef.current.playbackSessionId;
+    const intentVersion = historyIntentVersionRef.current;
+    const requestId = ++historyReadSequenceRef.current;
+    const contentKey = getPlaybackContentKey();
+    const episodeResume = episodeHistoryPendingRef.current;
+    try {
+      const records = await requestPlayRecordsFromApi();
+      if (
+        userRewoundRef.current ||
+        artPlayerRef.current !== player ||
+        progressMediaEpochRef.current !== mediaEpoch ||
+        !progressMediaEpochRef.current.ready ||
+        hlsRecoveryStateRef.current.playbackSessionId !== sessionId ||
+        historyIntentVersionRef.current !== intentVersion ||
+        historyReadSequenceRef.current !== requestId ||
+        getPlaybackContentKey() !== contentKey ||
+        currentEpisodeIndexRef.current !== episodeIndex ||
+        currentSourceRef.current !== source ||
+        currentIdRef.current !== id
+      ) {
+        return;
+      }
+      const normalized = Object.fromEntries(
+        Object.entries(records).map(([key, record]) => [
+          key,
+          { ...record, search_title: record.search_title || '' },
+        ])
+      );
+      const record = planWatchProgressRead({
+        contentKey,
+        episodeIndex,
+        records: normalized,
+        legacyRoute: { source, id },
+        authorityMode: getWatchProgressAuthorityMode(),
+      }).record;
+      episodeHistoryPendingRef.current = false;
+      if (
+        !record ||
+        record.index !== episodeIndex + 1 ||
+        !Number.isFinite(record.play_time) ||
+        record.play_time <= 0 ||
+        !Number.isFinite(record.total_time) ||
+        record.total_time <= 0 ||
+        record.play_time > record.total_time
+      ) {
+        return;
+      }
+      if (!episodeResume && record.play_time < livePlayTime + 30) {
+        return;
+      }
+      const video = player.video as HTMLVideoElement | undefined;
+      if (!video) {
+        return;
+      }
+      systemSeekInFlightRef.current = true;
+      video.currentTime = clampSourceSwitchResumeTime({
+        resumeTime: record.play_time,
+        duration: player.duration,
+      });
+    } catch (err) {
+      console.warn('对齐服务端播放进度失败:', err);
+    }
+  };
+
+  useEffect(() => {
+    const resumeAfterBackground = () => {
+      if (
+        document.visibilityState !== 'visible' ||
+        !wasPlayingBeforeBackgroundRef.current
+      ) {
+        return;
+      }
+
+      wasPlayingBeforeBackgroundRef.current = false;
+      const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+      if (!video) return;
+
+      const hls = video.hls as
+        | { startLoad?: (startPosition?: number) => void }
+        | undefined;
+      hls?.startLoad?.(
+        resolveHlsRestartLoadPosition({
+          liveCurrentTime: video.currentTime,
+          rememberedPlayhead: getRememberedPlayheadSeconds(),
+        })
+      );
+      void video.play().catch(() => undefined);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        const video = artPlayerRef.current?.video as
+          | HTMLVideoElement
+          | undefined;
+        wasPlayingBeforeBackgroundRef.current = Boolean(
+          video &&
+            !video.ended &&
+            playbackPolicyRef.current?.disableRemotePlayback === true &&
+            playbackSessionStateRef.current.playbackIntent === 'playing'
+        );
+        return;
+      }
+      resumeAfterBackground();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', resumeAfterBackground);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pageshow', resumeAfterBackground);
+    };
+    // The handlers read current playback state exclusively through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const resolveSeekIntentClassification = (seekTimeSeconds?: number) => {
+    const session = playbackSessionStateRef.current;
+    const now = Date.now();
+    const lastObserved =
+      hlsRecoveryStateRef.current.lastPlaybackTime ||
+      currentPlayTimeRef.current ||
+      0;
+    const seekDeltaSeconds =
+      typeof seekTimeSeconds === 'number' && Number.isFinite(seekTimeSeconds)
+        ? seekTimeSeconds - lastObserved
+        : null;
+    return classifySeekingEvent({
+      systemSeekInFlight: systemSeekInFlightRef.current,
+      recoveryInFlight: session.recoveryInFlight,
+      automaticRecoveryGraceActive:
+        session.sourceSwitchSettledUntilMs != null &&
+        now < session.sourceSwitchSettledUntilMs,
+      stallEpisodeActive: session.stallEpisodeActive,
+      escapeBudgetCharged:
+        session.escapeCount > 0 || session.escapeForwardSpanSeconds > 0,
+      seekDeltaSeconds,
+    });
+  };
+
+  const markHlsUserSeeking = (currentTime?: number) => {
+    const now = Date.now();
+    const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+    const collapsed = isCollapsedMediaTimeline({
+      readyState: video?.readyState ?? null,
+      duration:
+        typeof video?.duration === 'number' && Number.isFinite(video.duration)
+          ? video.duration
+          : video
+          ? null
+          : undefined,
+    });
+    // Dead timeline scrub always paints 0:00 and must not cancel recovery or
+    // wipe the remembered mid-episode playhead (鬼谜东宫 iPad export).
+    if (collapsed && (currentTime == null || currentTime <= 1)) {
+      emitPlaybackDebugLog(
+        'intent.seek.ignored',
+        '已忽略塌缩时间轴上的无效拖动',
+        {
+          currentTime:
+            typeof currentTime === 'number'
+              ? Number(currentTime.toFixed(2))
+              : null,
+          readyState: video?.readyState ?? null,
+          duration:
+            typeof video?.duration === 'number' &&
+            Number.isFinite(video.duration)
+              ? video.duration
+              : null,
+          rememberedPlayhead: Number(getRememberedPlayheadSeconds().toFixed(2)),
+        }
+      );
+      return;
+    }
+    const classification = resolveSeekIntentClassification(currentTime);
+    const lastObserved =
+      hlsRecoveryStateRef.current.lastPlaybackTime ||
+      currentPlayTimeRef.current ||
+      0;
+    if (
+      classification === 'user' &&
+      typeof currentTime === 'number' &&
+      Number.isFinite(currentTime) &&
+      currentTime + 1.5 < lastObserved
+    ) {
+      userRewoundGenerationRef.current += 1;
+      userRewoundRef.current = true;
+    }
+    if (classification !== 'user') {
+      emitPlaybackDebugLog(
+        'intent.seek.ignored',
+        '已忽略非用户拖动的 seeking（避免清掉逃逸预算）',
+        {
+          classification,
+          currentTime:
+            typeof currentTime === 'number'
+              ? Number(currentTime.toFixed(2))
+              : null,
+        }
+      );
+      dispatchPlaybackSessionEvent({
+        type: 'user.seekStarted',
+        nowMs: now,
+        confirmedUserGesture: false,
+      });
+      return;
+    }
+    dispatchPlaybackSessionEvent({
+      type: 'user.seekStarted',
+      nowMs: now,
+      confirmedUserGesture: true,
+    });
+    playbackStarvationRef.current = createPlaybackStarvationState();
+    const state = hlsRecoveryStateRef.current;
+    clearWaitingRecoveryTimer();
+    state.userSeekingAt = now;
+    state.isSeeking = true;
+    state.manualInteractionUntil = now + HLS_MANUAL_INTERACTION_GRACE_MS;
+    state.seekBufferGraceUntil = now + HLS_SEEK_BUFFER_GRACE_MS;
+    resetHlsStallWindow(
+      'user-seeking',
+      resolveRememberedPlayhead({
+        liveCurrentTime: currentTime,
+        rememberedPlayhead: getRememberedPlayheadSeconds(),
+      })
+    );
+  };
+
+  const markHlsUserSeeked = (currentTime?: number) => {
+    const now = Date.now();
+    const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+    const collapsed = isCollapsedMediaTimeline({
+      readyState: video?.readyState ?? null,
+      duration:
+        typeof video?.duration === 'number' && Number.isFinite(video.duration)
+          ? video.duration
+          : video
+          ? null
+          : undefined,
+    });
+    if (collapsed && (currentTime == null || currentTime <= 1)) {
+      return;
+    }
+    dispatchPlaybackSessionEvent({ type: 'user.seekSettled', nowMs: now });
+    const state = hlsRecoveryStateRef.current;
+    clearWaitingRecoveryTimer();
+    state.isSeeking = false;
+    state.manualInteractionUntil = now + HLS_MANUAL_INTERACTION_GRACE_MS;
+    state.seekBufferGraceUntil = now + HLS_SEEK_BUFFER_GRACE_MS;
+    resetHlsStallWindow(
+      'user-seeked',
+      resolveRememberedPlayhead({
+        liveCurrentTime: currentTime,
+        rememberedPlayhead: getRememberedPlayheadSeconds(),
+      })
+    );
+  };
+
+  const isSessionAutomaticEffectAllowed = (
+    kind: 'ad-skip' | 'same-source-recovery' | 'auto-source-switch',
+    nowMs: number,
+    legacyIsUserPaused: boolean
+  ) =>
+    resolveAdapterAutomaticEffectAllowed({
+      kind,
+      nowMs,
+      sessionState: playbackSessionStateRef.current,
+      legacyIsUserPaused,
+    });
+
+  const resetHlsStallWindow = (reason: string, currentTime?: number) => {
+    const state = hlsRecoveryStateRef.current;
+    const hadActiveWindow = state.stallWindowCount > 0 || state.stallCount > 0;
+    state.stallCount = 0;
+    state.stallWindowStartedAt = 0;
+    state.stallWindowCount = 0;
+    state.networkRecoveryAttempts = 0;
+    state.mediaRecoveryAttempts = 0;
+    state.lastErrorAt = 0;
+    state.lastRecoveryAction = 'ignore';
+    state.lastRecoveryActionAt = 0;
+    if (typeof currentTime === 'number') {
+      const playhead = resolveRememberedPlayhead({
+        liveCurrentTime: currentTime,
+        rememberedPlayhead: state.lastPlaybackTime,
+      });
+      state.lastPlaybackTime = playhead;
+      state.lastProgressAt = Date.now();
+      state.healthyWindowStartedAt = state.lastProgressAt;
+      state.healthyWindowStartedTime = playhead;
+      state.lastHealthyProgressAt = state.lastProgressAt;
+    }
+
+    if (hadActiveWindow) {
+      emitPlaybackDebugLog('hls-stall-window-reset', 'HLS.js 卡顿窗口已重置', {
+        reason,
+        currentTime: Number((currentTime || 0).toFixed(2)),
+      });
+    }
+  };
+
+  const markHlsPlaybackProgress = (currentTime: number) => {
+    if (!progressMediaEpochRef.current.ready) {
+      return;
+    }
+    const state = hlsRecoveryStateRef.current;
+    const now = Date.now();
+    const update = getHlsRecoveryProgressUpdate({
+      currentTime,
+      now,
+      lastProgressTime: state.lastPlaybackTime,
+      lastProgressAt: state.lastProgressAt,
+      healthyWindowStartedAt: state.healthyWindowStartedAt,
+      healthyWindowStartedTime: state.healthyWindowStartedTime,
+      hasActiveStallWindow: state.stallWindowCount > 0 || state.stallCount > 0,
+    });
+
+    state.lastPlaybackTime = update.lastProgressTime;
+    state.lastProgressAt = update.lastProgressAt;
+    state.healthyWindowStartedAt = update.healthyWindowStartedAt;
+    state.healthyWindowStartedTime = update.healthyWindowStartedTime;
+
+    if (update.healthy) {
+      state.lastHealthyProgressAt = now;
+      dispatchPlaybackSessionEvent({
+        type: 'recovery.progressHealthy',
+        snapshot: getCurrentVideoSnapshot(),
+        nowMs: now,
+      });
+      resetHlsStallWindow('playback-progress-healthy', currentTime);
+    }
+  };
+
+  const reportPlaybackStarvation = (video: HTMLVideoElement) => {
+    if (!consumePlaybackStarvation(video)) {
+      return;
+    }
+    syncPlaybackSessionSources();
+    const sessionResult = dispatchPlaybackSessionEvent({
+      type: 'recovery.runtimeEvidence',
+      nowMs: Date.now(),
+      snapshot: getCurrentVideoSnapshot(),
+      evidence: {
+        platform: getPlaybackRuntimePlatform(),
+        stallCandidate: true,
+        starved: true,
+      },
+    });
+    const switchEffect = sessionResult.effects.find(
+      (
+        effect
+      ): effect is Extract<PlaybackSessionEffect, { type: 'switchSource' }> =>
+        effect.type === 'switchSource'
+    );
+    if (!switchEffect) {
+      emitPlaybackDebugLog(
+        'starvation-switch-unavailable',
+        '当前线路持续喂不饱，但没有可切换的播放源',
+        {
+          currentTime: Number((video.currentTime || 0).toFixed(2)),
+          sourceKey: getCurrentSourceKey(),
+        }
+      );
+      return;
+    }
+    emitPlaybackDebugLog(
+      'starvation-switch',
+      '当前线路持续喂不饱，立即切换播放源',
+      {
+        currentTime: Number((video.currentTime || 0).toFixed(2)),
+        nextSource: switchEffect.source.source,
+        nextId: switchEffect.source.id,
+        resumeTime: switchEffect.resumeTime,
+      }
+    );
+    void runAutoRecoverySourceSwitch(
+      switchEffect,
+      '当前线路持续卡顿，自动切换播放源'
+    );
+  };
+
+  const getNextRecoverySource = () => {
+    const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+    const currentPlayTime =
+      typeof video?.currentTime === 'number'
+        ? video.currentTime
+        : artPlayerRef.current?.currentTime || 0;
+    const selected = selectRecoveryCandidate({
+      sources: availableSourcesRef.current,
+      currentSourceKey: getCurrentSourceKey(),
+      currentEpisodeIndex: currentEpisodeIndexRef.current,
+      statuses: buildPlaybackSessionSourceStatuses(availableSourcesRef.current),
+      measured: precomputedVideoInfoRef.current,
+      sourceSelectionScores: sourceSelectionScoresRef.current,
+      attemptedSourceKeys: autoRecoveredSourceKeysRef.current,
+      allowUnverifiedFallback: isVideoLoadingRef.current || currentPlayTime < 1,
+    });
+    return selected?.source;
+  };
+
+  const tryNudgePlayback = (video: HTMLVideoElement | null) => {
+    if (!video) {
+      return false;
+    }
+
+    const buffered = video.buffered;
+    const currentTime = video.currentTime || 0;
+    const escape = planStallEscapeResume({
+      currentPlayTime: currentTime,
+      badPoints: playbackSessionStateRef.current.badPoints,
+      sourceKey: getCurrentSourceKey(),
+      mode: 'same-source',
+    });
+    if (escape.action === 'skip-forward' && escape.resumeTime != null) {
+      if (escape.recordBadPointAt != null) {
+        rememberCurrentPlaybackBadPoint(escape.recordBadPointAt);
+      }
+      systemSeekInFlightRef.current = true;
+      video.currentTime = escape.resumeTime;
+      return true;
+    }
+    if (escape.recordBadPointAt != null) {
+      rememberCurrentPlaybackBadPoint(escape.recordBadPointAt);
+    }
+
+    const bufferedRanges = Array.from(
+      { length: buffered.length },
+      (_, index) => ({
+        start: buffered.start(index),
+        end: buffered.end(index),
+      })
+    );
+
+    const nudgedTime = getHlsPlaybackNudgeTime({
+      currentTime,
+      bufferedRanges,
+    });
+    if (nudgedTime !== null) {
+      systemSeekInFlightRef.current = true;
+      video.currentTime = nudgedTime;
+      return true;
+    }
+
+    void video.play().catch(() => undefined);
+    return false;
+  };
+
+  const reportPlaybackFeedback = async (input: PlaybackFeedbackInput) => {
+    try {
+      await fetch('/api/source-feedback', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(input),
+      });
+    } catch (error) {
+      console.warn('播放反馈上报失败', error);
+    }
+  };
+
+  const reportCurrentPlaybackFailureFeedback = (
+    sessionError: string,
+    options: { force?: boolean } = {}
+  ) => {
+    playbackQualityRef.current.sourceFailed(
+      sessionError === 'source-change-timeout'
+        ? 'source-timeout'
+        : 'network-error'
+    );
+    const sourceKey = getCurrentSourceKey();
+    if (!sourceKey) {
+      return;
+    }
+
+    const now = Date.now();
+    const last = lastPlaybackFailureFeedbackRef.current;
+    if (
+      !options.force &&
+      last &&
+      last.sourceKey === sourceKey &&
+      last.sessionError === sessionError &&
+      now - last.reportedAt < 60000
+    ) {
+      return;
+    }
+
+    lastPlaybackFailureFeedbackRef.current = {
+      sourceKey,
+      sessionError,
+      reportedAt: now,
+    };
+
+    const startupTimeMs =
+      playbackStartupStartedAtRef.current &&
+      playbackStartupStartedAtRef.current > 0
+        ? now - playbackStartupStartedAtRef.current
+        : undefined;
+
+    rememberCurrentSourcePlaybackQuality({
+      mode: 'unavailable',
+      startupTimeMs,
+      lastError: sessionError,
+      confidence: 'medium',
+    });
+    void reportPlaybackFeedback({
+      sourceKey,
+      platform: getPlaybackProbePlatform(),
+      playbackDomain: getCurrentPlaybackDomain(),
+      title: videoTitleRef.current,
+      playbackMode: playbackModeRef.current,
+      startupSuccess: false,
+      startupTimeMs,
+      switchedToProxy: playbackModeRef.current === 'proxy',
+      sessionError,
+    });
+  };
+
+  const getPlaybackDebugVideoSnapshot = () => {
+    const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+    return {
+      currentTime:
+        typeof video?.currentTime === 'number'
+          ? Number(video.currentTime.toFixed(2))
+          : null,
+      duration:
+        typeof video?.duration === 'number' && Number.isFinite(video.duration)
+          ? Number(video.duration.toFixed(2))
+          : null,
+      readyState: video?.readyState ?? null,
+      networkState: video?.networkState ?? null,
+      paused: video?.paused ?? null,
+      ended: video?.ended ?? null,
+    };
+  };
+
+  const sendPlaybackDebugLog = async (payload: PlaybackDebugLogPayload) => {
+    try {
+      const response = await fetch('/api/playback-debug', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      });
+      let transport: {
+        saved?: boolean;
+        skipped?: boolean;
+        reason?: string;
+      } = {};
+      try {
+        transport = (await response.json()) as typeof transport;
+      } catch {
+        transport = {
+          saved: false,
+          skipped: true,
+          reason: 'network-error',
+        };
+      }
+
+      if (transport.skipped) {
+        const skipped =
+          playbackAttemptReporterRef.current.resolveTransportResult({
+            eventType: payload.eventType,
+            transport,
+          });
+        if (skipped) {
+          setPlaybackDebugEvents((prev) =>
+            [
+              {
+                eventType: skipped.eventType,
+                message: `channel.skipped:${String(
+                  skipped.details?.reason || 'unknown'
+                )}`,
+                createdAt: Date.now(),
+                details: skipped.details,
+              },
+              ...prev,
+            ].slice(0, 20)
+          );
+        }
+      }
+    } catch {
+      const skipped = playbackAttemptReporterRef.current.resolveTransportResult(
+        {
+          eventType: payload.eventType,
+          transport: {
+            saved: false,
+            skipped: true,
+            reason: 'network-error',
+          },
+        }
+      );
+      if (skipped) {
+        setPlaybackDebugEvents((prev) =>
+          [
+            {
+              eventType: skipped.eventType,
+              message: 'channel.skipped:network-error',
+              createdAt: Date.now(),
+              details: skipped.details,
+            },
+            ...prev,
+          ].slice(0, 20)
+        );
+      }
+    }
+  };
+
+  const shouldSkipCanplayDebugLog = (
+    playbackUrl: string | null,
+    videoSnapshot: ReturnType<typeof getPlaybackDebugVideoSnapshot>
+  ) => {
+    const last = playbackDebugLastCanplayRef.current;
+    const now = Date.now();
+
+    if (!last) {
+      playbackDebugLastCanplayRef.current = {
+        playbackUrl,
+        currentTime: videoSnapshot.currentTime,
+        readyState: videoSnapshot.readyState,
+        networkState: videoSnapshot.networkState,
+        paused: videoSnapshot.paused,
+        ended: videoSnapshot.ended,
+        emittedAt: now,
+      };
+      return false;
+    }
+
+    const sameUrl = last.playbackUrl === playbackUrl;
+    const timeDelta =
+      typeof last.currentTime === 'number' &&
+      typeof videoSnapshot.currentTime === 'number'
+        ? Math.abs(last.currentTime - videoSnapshot.currentTime)
+        : 0;
+    const samePlaybackWindow = timeDelta < 1;
+    const sameState =
+      last.readyState === videoSnapshot.readyState &&
+      last.networkState === videoSnapshot.networkState &&
+      last.paused === videoSnapshot.paused &&
+      last.ended === videoSnapshot.ended;
+    const withinDebounceWindow = now - last.emittedAt < 2000;
+    const shouldSkip =
+      sameUrl && samePlaybackWindow && sameState && withinDebounceWindow;
+
+    if (!shouldSkip) {
+      playbackDebugLastCanplayRef.current = {
+        playbackUrl,
+        currentTime: videoSnapshot.currentTime,
+        readyState: videoSnapshot.readyState,
+        networkState: videoSnapshot.networkState,
+        paused: videoSnapshot.paused,
+        ended: videoSnapshot.ended,
+        emittedAt: now,
+      };
+    }
+
+    return shouldSkip;
+  };
+
+  const publishPlaybackAttemptEvent = (
+    reported: PlaybackAttemptEvent,
+    message = reported.eventType
+  ) => {
+    const videoSnapshot = getPlaybackDebugVideoSnapshot();
+    const policy = playbackPolicyRef.current;
+    const sanitizedPlayback = sanitizePlaybackEvidenceUrl(
+      preferLogicalPlaybackUrl(
+        typeof reported.playbackUrl === 'string' ? reported.playbackUrl : null,
+        videoUrlRef.current
+      )
+    );
+
+    if (!playbackDebugEnabledRef.current) {
+      if (!playbackAttemptChannelSkipEmittedRef.current) {
+        playbackAttemptChannelSkipEmittedRef.current = true;
+        const skipped =
+          playbackAttemptReporterRef.current.resolveTransportResult({
+            eventType: reported.eventType,
+            transport: { saved: false, skipped: true, reason: 'admin-off' },
+          });
+        if (skipped) {
+          setPlaybackDebugEvents((prev) =>
+            [
+              {
+                eventType: skipped.eventType,
+                message: 'channel.skipped:admin-off',
+                createdAt: Date.now(),
+                details: skipped.details,
+              },
+              ...prev,
+            ].slice(0, 20)
+          );
+        }
+      }
+      return;
+    }
+
+    setPlaybackDebugEvents((prev) =>
+      [
+        {
+          eventType: reported.eventType,
+          message,
+          createdAt: Date.now(),
+          currentTime: videoSnapshot.currentTime,
+          details: reported.details,
+        },
+        ...prev,
+      ].slice(0, 20)
+    );
+
+    void sendPlaybackDebugLog({
+      sessionId: reported.sessionId,
+      eventType: reported.eventType,
+      sourceKey: reported.sourceKey ?? null,
+      sourceChangeAttemptId: reported.sourceChangeAttemptId,
+      contentKey: reported.contentKey ?? null,
+      episodeIndex: reported.episodeIndex ?? null,
+      playbackUrl: sanitizedPlayback.playbackUrl,
+      title: videoTitleRef.current || null,
+      runtime: reported.runtime ?? policy?.runtime ?? null,
+      playlistFilter: policy?.playlistFilter || null,
+      segmentMode: policy?.segmentMode || null,
+      recoveryProfile: policy?.recoveryProfile || null,
+      ...videoSnapshot,
+      details: {
+        message,
+        platform: getPlaybackProbePlatform(),
+        ...reported.details,
+      },
+      userAgent: summarizeUserAgent(
+        typeof navigator !== 'undefined' ? navigator.userAgent : null
+      ),
+    });
+  };
+
+  const emitPlaybackDebugLog = (
+    eventType: string,
+    message: string,
+    details: Record<string, unknown> = {},
+    options: PlaybackDebugEmitOptions = {}
+  ) => {
+    const policy = options.policy ?? playbackPolicyRef.current;
+    const detailPlaybackUrl =
+      typeof details.playbackUrl === 'string' ? details.playbackUrl : null;
+    const effectivePlaybackUrl = preferLogicalPlaybackUrl(
+      options.playbackUrl,
+      detailPlaybackUrl,
+      videoUrlRef.current
+    );
+
+    if (
+      eventType === 'video-canplay' &&
+      shouldSkipCanplayDebugLog(
+        effectivePlaybackUrl,
+        getPlaybackDebugVideoSnapshot()
+      )
+    ) {
+      return;
+    }
+
+    const isProbeEvent = eventType.startsWith('progressive-source-probe');
+    const reported = isProbeEvent
+      ? playbackAttemptReporterRef.current.reportProbeEvent({
+          eventType,
+          sourceKey: getCurrentSourceKey() || null,
+          details: {
+            message,
+            platform: getPlaybackProbePlatform(),
+            ...details,
+          },
+        })
+      : playbackAttemptReporterRef.current.report({
+          eventType,
+          details: {
+            message,
+            platform: getPlaybackProbePlatform(),
+            ...details,
+          },
+          contentKey: getPlaybackContentKey(),
+          episodeIndex: currentEpisodeIndexRef.current,
+          sourceKey: getCurrentSourceKey() || null,
+          runtime: policy?.runtime || null,
+          playbackUrl: effectivePlaybackUrl,
+        });
+
+    publishPlaybackAttemptEvent(reported, message);
+  };
+
+  const beginPlaybackAttemptForEntry = (title: string, year: string) => {
+    qualityFrameCleanupRef.current?.();
+    const reporter = playbackAttemptReporterRef.current;
+    const dimensions = {
+      contentKey: buildWatchProgressContentKey({ title, year }),
+      episodeIndex: currentEpisodeIndexRef.current,
+      sourceKey: getCurrentSourceKey(),
+      runtime: playbackPolicyRef.current?.runtime || null,
+    };
+    playbackAttemptChannelSkipEmittedRef.current = false;
+    if (reporter.getSessionId()) {
+      const { ended, started } = reporter.changeTitle(dimensions);
+      publishPlaybackAttemptEvent(
+        ended,
+        'Playback attempt ended on entry change'
+      );
+      publishPlaybackAttemptEvent(started, 'Playback attempt started');
+    } else {
+      publishPlaybackAttemptEvent(
+        reporter.beginAttempt(dimensions),
+        'Playback attempt started'
+      );
+    }
+    const nextLedgers = clearAttemptedLedgersOnTitleChange();
+    autoRecoveredSourceKeysRef.current = nextLedgers.autoRecoveryAttempted;
+    progressiveSourceProbeAttemptedKeysRef.current =
+      nextLedgers.probeSchedulingAttempted;
+    playbackSessionStateRef.current = {
+      ...playbackSessionStateRef.current,
+      recoveredSourceKeys: new Set(),
+    };
+    resetProgressiveSourceProbeStability();
+    const entryAt = performance.now();
+    const navigation = performance.getEntriesByType?.('navigation')[0];
+    const clickedAt =
+      playbackPreparation.consumeLaunchTiming?.(window.location.href) ?? null;
+    const pageStartedAt = consumePlaybackPageEntryTime(
+      navigation,
+      entryAt,
+      window.location.href,
+      clickedAt
+    );
+    const sessionId = reporter.getSessionId();
+    if (!sessionId) return;
+    playbackQualityRef.current.start({
+      sessionId,
+      contentKey: dimensions.contentKey,
+      episodeIndex: dimensions.episodeIndex,
+      platform: getPlaybackProbePlatform(),
+      pageStartedAt,
+      clickedAt,
+    });
+    playbackQualityRef.current.setHidden(document.visibilityState === 'hidden');
+    dispatchPlaybackSessionEvent({
+      type: 'startup.started',
+      nowMs: entryAt,
+      startedAtMs: clickedAt ?? pageStartedAt,
+      hidden: document.visibilityState === 'hidden',
+    });
+  };
+
+  const rememberCurrentSourcePlaybackQuality = (input: {
+    mode: SourcePlaybackMode | 'unavailable';
+    startupTimeMs?: number;
+    browserSpeedLabel?: string;
+    confidence?: 'low' | 'medium' | 'high';
+    lastError?: string;
+  }) => {
+    rememberSourcePlaybackQuality(
+      getCurrentSourceKey(),
+      getCurrentPlaybackDomain(),
+      input
+    );
+  };
+
+  const runProgressiveSourceProbe = async () => {
+    const video = artPlayerRef.current?.video as HTMLVideoElement | undefined;
+    const now = Date.now();
+    const hlsState = hlsRecoveryStateRef.current;
+    const sessionId = hlsState.playbackSessionId;
+    const shouldStart = shouldStartProgressiveSourceProbe({
+      now,
+      stablePlaybackStartedAt: progressiveSourceProbeStableStartedAtRef.current,
+      stablePlaybackDelayMs: PROGRESSIVE_SOURCE_PROBE_STABLE_DELAY_MS,
+      isPaused: Boolean(video?.paused),
+      isEnded: Boolean(video?.ended),
+      isSeeking: Boolean(video?.seeking) || hlsState.isSeeking,
+      isVideoLoading: isVideoLoadingRef.current,
+      isRecoveryActive:
+        waitingRecoveryTimerRef.current !== null ||
+        hlsState.stallCount > 0 ||
+        hlsState.stallWindowCount > 0,
+      inFlight: progressiveSourceProbeInFlightRef.current,
+    });
+
+    if (!shouldStart) {
+      return;
+    }
+
+    const candidates = selectProgressiveSourceProbeCandidates({
+      sources: availableSourcesRef.current,
+      currentSourceKey: getCurrentSourceKey(),
+      attemptedSourceKeys: progressiveSourceProbeAttemptedKeysRef.current,
+      statuses: precomputedSourceStatusesRef.current,
+      scores: sourceSelectionScoresRef.current,
+      currentEpisodeIndex: currentEpisodeIndexRef.current,
+      limit: PROGRESSIVE_SOURCE_PROBE_LIMIT,
+      getSourceKey: (source) => getSourceIdentityKey(source.source, source.id),
+    });
+    const candidate = candidates[0];
+
+    if (!candidate) {
+      progressiveSourceProbeStableStartedAtRef.current = Date.now();
+      return;
+    }
+
+    const sourceKey = getSourceIdentityKey(candidate.source, candidate.id);
+    const episodeUrl = candidate.episodes[currentEpisodeIndexRef.current];
+    const domain = getSourceDomainFromEpisodes(candidate.episodes);
+    const previousStatus =
+      precomputedSourceStatusesRef.current.get(sourceKey) ?? null;
+    progressiveSourceProbeAttemptedKeysRef.current.add(sourceKey);
+    progressiveSourceProbeInFlightRef.current = true;
+
+    const previousStatuses = new Map(precomputedSourceStatusesRef.current);
+    previousStatuses.set(
+      sourceKey,
+      createSourceStatus('probing', {
+        domain,
+        reason: '后台测速中',
+      })
+    );
+    setPrecomputedSourceStatuses(previousStatuses);
+
+    emitPlaybackDebugLog(
+      'progressive-source-probe-start',
+      '开始后台测速候选源',
+      {
+        sourceKey,
+        source: candidate.source,
+        sourceId: candidate.id,
+        domain,
+      }
+    );
+
+    try {
+      const testResult = await getVideoResolutionFromM3u8(episodeUrl, {
+        timeoutMs: SOURCE_SELECTION_DEEP_PROBE_TIMEOUT_MS,
+      });
+
+      if (hlsRecoveryStateRef.current.playbackSessionId === sessionId) {
+        const nextVideoInfo = new Map(precomputedVideoInfoRef.current);
+        nextVideoInfo.set(sourceKey, testResult);
+        setPrecomputedVideoInfo(nextVideoInfo);
+
+        const nextStatuses = new Map(precomputedSourceStatusesRef.current);
+        nextStatuses.set(
+          sourceKey,
+          createSourceStatus('direct', {
+            reason: '本机后台测速通过',
+            playbackMode: 'direct',
+            domain,
+            measured: testResult,
+            fromMemory: true,
+            localConfidence: 'medium',
+          })
+        );
+        setPrecomputedSourceStatuses(nextStatuses);
+        updateSourceSelectionScores(
+          availableSourcesRef.current,
+          nextStatuses,
+          nextVideoInfo
+        );
+        rememberSourcePlaybackQuality(sourceKey, domain, {
+          mode: 'direct',
+          browserSpeedLabel: testResult.loadSpeed,
+          confidence: 'medium',
+        });
+        emitPlaybackDebugLog(
+          'progressive-source-probe-success',
+          '候选源后台测速通过',
+          {
+            sourceKey,
+            quality: testResult.quality,
+            loadSpeed: testResult.loadSpeed,
+            pingTime: testResult.pingTime,
+          }
+        );
+      }
+    } catch (error) {
+      if (hlsRecoveryStateRef.current.playbackSessionId === sessionId) {
+        const reason = error instanceof Error ? error.message : '后台测速失败';
+        const nextStatuses = new Map(precomputedSourceStatusesRef.current);
+        nextStatuses.set(
+          sourceKey,
+          createProgressiveSourceProbeFailureStatus({
+            domain,
+            reason,
+          })
+        );
+        const nextVideoInfo = new Map(precomputedVideoInfoRef.current);
+        nextVideoInfo.set(sourceKey, {
+          quality: '错误',
+          loadSpeed: '未知',
+          pingTime: 0,
+          hasError: true,
+          errorReason: reason,
+        });
+        setPrecomputedSourceStatuses(nextStatuses);
+        setPrecomputedVideoInfo(nextVideoInfo);
+        updateSourceSelectionScores(
+          availableSourcesRef.current,
+          nextStatuses,
+          nextVideoInfo
+        );
+        rememberSourcePlaybackQuality(sourceKey, domain, {
+          mode: 'unavailable',
+          lastError: reason,
+          confidence: 'low',
+        });
+        // Expected misses are common (CORS/timeout); keep them as soft probe
+        // observations so admin monitors do not treat them as playback errors.
+        emitPlaybackDebugLog(
+          'progressive-source-probe-miss',
+          '候选源后台测速未通过，仅保留手动尝试',
+          {
+            sourceKey,
+            reason,
+          }
+        );
+      }
+    } finally {
+      progressiveSourceProbeInFlightRef.current = false;
+      if (hlsRecoveryStateRef.current.playbackSessionId !== sessionId) {
+        progressiveSourceProbeAttemptedKeysRef.current.delete(sourceKey);
+        const restoredStatuses = new Map(precomputedSourceStatusesRef.current);
+        if (restoredStatuses.get(sourceKey)?.kind === 'probing') {
+          if (previousStatus) {
+            restoredStatuses.set(sourceKey, previousStatus);
+          } else {
+            restoredStatuses.delete(sourceKey);
+          }
+          setPrecomputedSourceStatuses(restoredStatuses);
+        }
+      } else if (typeof window !== 'undefined') {
+        clearProgressiveSourceProbeTimer();
+        progressiveSourceProbeTimerRef.current = window.setTimeout(() => {
+          progressiveSourceProbeTimerRef.current = null;
+          void runProgressiveSourceProbe();
+        }, PROGRESSIVE_SOURCE_PROBE_INTERVAL_MS);
+      }
+    }
+  };
+
+  const scheduleProgressiveSourceProbe = () => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    if (progressiveSourceProbeStableStartedAtRef.current <= 0) {
+      progressiveSourceProbeStableStartedAtRef.current = Date.now();
+    }
+
+    if (progressiveSourceProbeTimerRef.current !== null) {
+      return;
+    }
+
+    const delay = Math.max(
+      0,
+      PROGRESSIVE_SOURCE_PROBE_STABLE_DELAY_MS -
+        (Date.now() - progressiveSourceProbeStableStartedAtRef.current)
+    );
+    progressiveSourceProbeTimerRef.current = window.setTimeout(() => {
+      progressiveSourceProbeTimerRef.current = null;
+      void runProgressiveSourceProbe();
+    }, delay);
+  };
+
+  // 播放源优选函数
+  const preferBestSource = async (
+    sources: SearchResult[],
+    options: { signal?: AbortSignal } = {}
+  ): Promise<SearchResult | null> => {
+    const preferenceGeneration = ++sourcePreferenceGenerationRef.current;
+    const preferenceStillCurrent = () =>
+      preferenceGeneration === sourcePreferenceGenerationRef.current &&
+      !options.signal?.aborted;
+    if (sources.length === 1) {
+      const source = sources[0];
+      const rememberedStatus = getRememberedSourceStatusForSource(
+        getSourceIdentityKey(source.source, source.id),
+        source.episodes
+      );
+      setPrecomputedSourceStatuses(new Map());
+      setPrecomputedVideoInfo(new Map());
+      updateSourceSelectionScores(sources, new Map(), new Map());
+      return rememberedStatus?.kind === 'proxy' ? null : source;
+    }
+
+    const startedAt = Date.now();
+    const sourceEntries = sources.map((source, originalIndex) => ({
+      source,
+      originalIndex,
+      sourceKey: getSourceIdentityKey(source.source, source.id),
+      rememberedStatus: getRememberedSourceStatusForSource(
+        getSourceIdentityKey(source.source, source.id),
+        source.episodes
+      ),
+    }));
+    const statusMap = new Map<string, SourceStatus>();
+    const videoInfoMap = new Map<string, SourceVideoInfo>();
+
+    sourceEntries.forEach(({ source, sourceKey, rememberedStatus }) => {
+      if (!source.episodes || source.episodes.length === 0) {
+        statusMap.set(
+          sourceKey,
+          createSourceStatus('unavailable', {
+            reason: '该播放源没有可用剧集',
+          })
+        );
+        return;
+      }
+
+      if (rememberedStatus) {
+        statusMap.set(sourceKey, rememberedStatus);
+      }
+    });
+
+    const commitSelectionState = () => {
+      setPrecomputedSourceStatuses(new Map(statusMap));
+      setPrecomputedVideoInfo(new Map(videoInfoMap));
+      return updateSourceSelectionScores(sources, statusMap, videoInfoMap);
+    };
+
+    const applyPreferenceResults = (
+      preferenceData: Awaited<
+        ReturnType<typeof fetchSourcePreferencesInBatches>
+      >
+    ) => {
+      if (!preferenceStillCurrent()) {
+        return;
+      }
+      preferenceData.results.forEach((result) => {
+        const existingStatus = statusMap.get(result.sourceKey);
+        const measured = buildVideoInfoFromPreferenceResult(result);
+        const canRescueFromMemory =
+          existingStatus?.kind === 'unavailable' &&
+          result.kind !== 'unavailable';
+
+        if (existingStatus?.fromMemory && !canRescueFromMemory) {
+          statusMap.set(result.sourceKey, {
+            ...existingStatus,
+            rankScore: result.rankScore,
+            rankingSource: result.rankingSource,
+            updatedAt: Math.max(
+              existingStatus.updatedAt || 0,
+              result.updatedAt || 0
+            ),
+          });
+          return;
+        }
+
+        const statusOptions = {
+          reason: result.reason,
+          playbackMode: result.kind === 'unavailable' ? undefined : result.kind,
+          domain: result.domain || existingStatus?.domain || null,
+          measured: measured || undefined,
+          updatedAt: result.updatedAt,
+          rankingSource: result.rankingSource,
+          rankScore: result.rankScore,
+        };
+        const nextStatus =
+          canRescueFromMemory && (!measured || measured.speedPending)
+            ? createPlayableSourceStatus({
+                ...statusOptions,
+                reason: result.reason || '后端检测通过，可尝试播放',
+              })
+            : createSourceStatus(result.kind, statusOptions);
+
+        statusMap.set(result.sourceKey, nextStatus);
+        if (measured) {
+          videoInfoMap.set(result.sourceKey, measured);
+        }
+        rememberSourceDomainPreference(
+          result.domain || null,
+          result.kind,
+          result.reason
+        );
+      });
+
+      commitSelectionState();
+    };
+
+    const requestSources = sourceEntries.map(({ source, sourceKey }) => {
+      const episodeIndex = Math.max(
+        0,
+        Math.min(
+          currentEpisodeIndexRef.current,
+          Math.max(0, (source.episodes?.length || 1) - 1)
+        )
+      );
+      return {
+        sourceKey,
+        episodeUrl: source.episodes?.[episodeIndex] || null,
+      };
+    });
+
+    // 不再硬编码关闭实时探测：冷内容（D1 无该 source-id 数据）交给后端按
+    // SOURCE_RANKING_FALLBACK_TO_LIVE 决定是否实时探测兜底，避免仅凭原始顺序敲定首源。
+    const preferencePromise = fetchSourcePreferencesInBatches(requestSources, {
+      signal: options.signal,
+      onBatch: (data) => {
+        if (preferenceStillCurrent()) {
+          applyPreferenceResults(data);
+        }
+      },
+    });
+    let preferenceSettled = false;
+    const settledPromise = preferencePromise
+      .then((data) => {
+        preferenceSettled = true;
+        return data;
+      })
+      .catch((error) => {
+        preferenceSettled = true;
+        console.warn('线路优选读取失败，继续使用本地状态', error);
+        return null;
+      });
+
+    const isSourceKindUsable = (source: SearchResult): boolean => {
+      const status = statusMap.get(
+        getSourceIdentityKey(source.source, source.id)
+      );
+      return status?.kind === 'direct' || status?.kind === 'playable';
+    };
+
+    const pickBestSource = (scores: Map<string, SourceSelectionScore>) => {
+      return (
+        selectInitialSourceCandidate({
+          sources,
+          currentEpisodeIndex: currentEpisodeIndexRef.current,
+          statuses: statusMap,
+          measured: videoInfoMap,
+          sourceSelectionScores: scores,
+        })?.source || null
+      );
+    };
+
+    // 第一阶段：快速预算内拿到结果就用，命中热内容时保持秒开体验。
+    const fastData = await Promise.race([
+      settledPromise,
+      new Promise<null>((resolve) =>
+        window.setTimeout(resolve, SOURCE_PREFERENCE_FAST_BUDGET_MS, null)
+      ),
+    ]);
+    if (fastData && preferenceStillCurrent()) {
+      applyPreferenceResults(fastData);
+    }
+
+    // 第二阶段：若最优候选仍不可信（无任何 direct/playable 确认，
+    // 多见于冷内容按原始顺序命中未探测源），再等待完整结果，最多到扩展预算，
+    // 用真实探测数据换取“首源不踩不可用源”。
+    let bestSource = pickBestSource(commitSelectionState());
+    if (
+      !preferenceSettled &&
+      (!bestSource || !isSourceKindUsable(bestSource))
+    ) {
+      const extendedData = await Promise.race([
+        settledPromise,
+        new Promise<null>((resolve) =>
+          window.setTimeout(
+            resolve,
+            SOURCE_PREFERENCE_MAX_BUDGET_MS - SOURCE_PREFERENCE_FAST_BUDGET_MS,
+            null
+          )
+        ),
+      ]);
+      if (extendedData && preferenceStillCurrent()) {
+        applyPreferenceResults(extendedData);
+      }
+    }
+
+    // 若扩展预算内仍未落地，继续后台补齐（只刷新角标/评分）。
+    if (!preferenceSettled) {
+      void settledPromise.then((data) => {
+        if (data && preferenceStillCurrent()) {
+          applyPreferenceResults(data);
+        }
+      });
+    }
+
+    bestSource = pickBestSource(commitSelectionState());
+
+    console.log('播放源优选结果:', {
+      selected: bestSource?.source_name,
+      trustworthy: bestSource ? isSourceKindUsable(bestSource) : false,
+      waitedMs: Date.now() - startedAt,
+      preferenceSettled,
+      progressiveProbe: true,
+    });
+
+    return bestSource;
+  };
+
+  // 更新视频地址
+  const updateVideoUrl = (
+    detailData: SearchResult | null,
+    episodeIndex: number
+  ) => {
+    if (
+      !detailData ||
+      !detailData.episodes ||
+      episodeIndex >= detailData.episodes.length
+    ) {
+      dispatchVideoPlaybackUi({ type: 'url.clear' });
+      return;
+    }
+    if (!canStartStartupWork()) {
+      void waitForStartupWork().then((allowed) => {
+        if (
+          allowed &&
+          detailData?.source === detailRef.current?.source &&
+          detailData?.id === detailRef.current?.id &&
+          episodeIndex === currentEpisodeIndexRef.current
+        )
+          updateVideoUrlRef.current(detailData, episodeIndex);
+      });
+      return;
+    }
+    const directUrl = detailData?.episodes[episodeIndex] || '';
+    originalVideoUrlRef.current = directUrl;
+    sourceFallbackAttemptedRef.current = false;
+    lastLoadedAnalyzerAdSkipSignatureRef.current = null;
+    void loadMergedAdSkipWindows([]);
+
+    const rememberedStatus = detailData
+      ? getRememberedSourceStatusForSource(
+          getSourceIdentityKey(detailData.source, detailData.id),
+          detailData.episodes
+        )
+      : null;
+    const proxyUrl = buildHlsProxyUrl(directUrl);
+    const adFilteringProxyUrl = buildHlsProxyUrl(directUrl, {
+      mediaSegmentMode: 'direct',
+    });
+    const rememberedPlaybackMode =
+      rememberedStatus?.kind === 'proxy'
+        ? 'proxy'
+        : rememberedStatus?.playbackMode || null;
+    const playbackPolicy = resolveHlsPlaybackPolicy({
+      directUrl,
+      proxyUrl,
+      adFilteringProxyUrl,
+      rememberedPlaybackMode,
+      appleCapabilities: getApplePlaybackCapabilities(),
+    });
+
+    playbackPolicyRef.current = playbackPolicy;
+    logHlsPlaybackPolicy(directUrl, playbackPolicy.url, playbackPolicy);
+    if (playbackPolicy.deviceUnsupported) {
+      clearSourceChangeTimeoutTimer();
+      dispatchVideoPlaybackUi({ type: 'url.clear' });
+      dispatchVideoPlaybackUi({ type: 'loading.end' });
+      setPlaybackError(
+        '当前 Apple 设备不支持 ManagedMediaSource，请升级到 iOS 或 iPadOS 17.1 及以上版本。',
+        'device-unsupported'
+      );
+      return;
+    }
+
+    const nextUrl = playbackPolicy.url;
+
+    const reloadEpisodeAtSameUrl =
+      nextUrl === videoUrlRef.current && episodeMetadataPendingRef.current;
+    if (nextUrl !== videoUrlRef.current || reloadEpisodeAtSameUrl) {
+      startupFeedbackSentRef.current = false;
+      playbackStartupStartedAtRef.current = Date.now();
+      startHlsPlaybackSession();
+      resetHlsRecoveryCounters();
+      scheduleSourceChangeTimeout({
+        source: detailData,
+        targetIndex: episodeIndex,
+        resumeTime: resumeTimeRef.current,
+        reason: '播放源起播超时',
+        playbackUrl: nextUrl,
+        reusePendingAttempt: true,
+      });
+      videoUrlRef.current = nextUrl;
+      playbackModeRef.current = playbackPolicy.mode;
+      // 换集/换址时一次写入 URL、加载态与播放模式，避免同 effect 内多次 setState
+      dispatchVideoPlaybackUi({
+        type: 'url.start',
+        videoUrl: nextUrl,
+        playbackMode: playbackPolicy.mode,
+        stage: 'initing',
+      });
+      // Different episode slots may share a URL. ArtPlayer.switch ignores it,
+      // so reload the loader explicitly and retain the metadata boundary.
+      if (reloadEpisodeAtSameUrl && artPlayerRef.current) {
+        artPlayerRef.current.url = nextUrl;
+      }
+    } else {
+      applyPlaybackMode(playbackPolicy.mode);
+    }
+  };
+
+  const updateVideoUrlRef = useRef(updateVideoUrl);
+  useEffect(() => {
+    updateVideoUrlRef.current = updateVideoUrl;
+  });
+
+  /**
+   * Carry out an R3 switchSource effect. A target this device recorded as
+   * unavailable is skipped and the session picks the next candidate, so one
+   * stale record cannot turn auto-recovery into a terminal error page.
+   */
+  const runAutoRecoverySourceSwitch = async (
+    effect: Extract<PlaybackSessionEffect, { type: 'switchSource' }>,
+    reason: string
+  ): Promise<boolean> => {
+    if (!canStartStartupWork()) return false;
+    let target = effect;
+    for (
+      let remaining = availableSourcesRef.current.length;
+      remaining >= 0;
+      remaining -= 1
+    ) {
+      const remembered = getRememberedSourceStatusForSource(
+        target.sourceKey,
+        target.source.episodes || []
+      );
+      if (remembered?.kind !== 'unavailable') {
+        if (target.resumeTime != null) {
+          resumeTimeRef.current = target.resumeTime;
+          resumeEpisodeIndexRef.current = currentEpisodeIndexRef.current;
+          sourceSwitchSavePendingRef.current = true;
+        }
+        const switched = await handleSourceChange(
+          target.source.source,
+          target.source.id,
+          target.source.title,
+          {
+            autoRecovery: true,
+            resumeTime: target.resumeTime,
+            reason,
+            autoPlayAfterReady: true,
+          }
+        );
+        if (!switched) {
+          dispatchPlaybackSessionEvent({
+            type: 'recovery.switchFailed',
+            sourceKey: target.sourceKey,
+          });
+        }
+        return switched;
+      }
+
+      emitPlaybackDebugLog(
+        'switch-source-skip-remembered-unavailable',
+        '候选线路本机近期不可用，跳过并尝试下一条',
+        {
+          reason,
+          sourceKey: target.sourceKey,
+          rememberedReason: remembered.reason,
+        }
+      );
+      const skipped = dispatchPlaybackSessionEvent({
+        type: 'recovery.switchSkipped',
+        sourceKey: target.sourceKey,
+        reason: target.reason,
+        nowMs: Date.now(),
+        snapshot: getCurrentVideoSnapshot(),
+      });
+      const next = skipped.effects.find(
+        (
+          candidate
+        ): candidate is Extract<
+          PlaybackSessionEffect,
+          { type: 'switchSource' }
+        > => candidate.type === 'switchSource'
+      );
+      if (!next) {
+        return false;
+      }
+      target = next;
+    }
+    return false;
+  };
+
+  const trySwitchToNextAvailableSource = async (reason: string) => {
+    if (
+      !canStartStartupWork() ||
+      playbackPolicyRef.current?.deviceUnsupported
+    ) {
+      return false;
+    }
+
+    const currentSessionId = hlsRecoveryStateRef.current.playbackSessionId;
+    if (hlsAutoSourceSwitchSessionRef.current === currentSessionId) {
+      emitPlaybackDebugLog(
+        'switch-source-ignored',
+        '当前 HLS.js 播放会话已触发过自动切源',
+        {
+          reason,
+          playbackSessionId: currentSessionId,
+          sourceKey: getCurrentSourceKey(),
+          currentEpisodeIndex: currentEpisodeIndexRef.current,
+        }
+      );
+      return false;
+    }
+
+    syncPlaybackSessionSources();
+    const sessionResult = dispatchPlaybackSessionEvent({
+      type: 'recovery.runtimeEvidence',
+      nowMs: Date.now(),
+      snapshot: getCurrentVideoSnapshot(),
+      evidence: {
+        platform: getPlaybackRuntimePlatform(),
+        hardFailure: true,
+        stallCandidate: true,
+      },
+    });
+    const switchEffect = sessionResult.effects.find(
+      (
+        effect
+      ): effect is Extract<PlaybackSessionEffect, { type: 'switchSource' }> =>
+        effect.type === 'switchSource'
+    );
+
+    if (!switchEffect) {
+      if (sessionResult.state.deferredSourceRecovery) return true;
+      emitPlaybackDebugLog('switch-source-unavailable', '无可用候选播放源', {
+        reason,
+        sourceKey: getCurrentSourceKey(),
+        currentEpisodeIndex: currentEpisodeIndexRef.current,
+      });
+      return false;
+    }
+
+    const nextSource = switchEffect.source;
+    const recoveryResumeTime = switchEffect.resumeTime;
+
+    console.warn(`${reason}，自动切换到播放源: ${nextSource.source_name}`);
+    emitPlaybackDebugLog('switch-source', '已自动切换到其他播放源', {
+      reason,
+      nextSource: nextSource.source,
+      nextId: nextSource.id,
+      nextTitle: nextSource.title,
+      currentEpisodeIndex: currentEpisodeIndexRef.current,
+      resumeTime: recoveryResumeTime,
+    });
+    hlsAutoSourceSwitchSessionRef.current = currentSessionId;
+
+    const switched = await runAutoRecoverySourceSwitch(switchEffect, reason);
+
+    if (!switched) {
+      hlsAutoSourceSwitchSessionRef.current = null;
+      return false;
+    }
+
+    return true;
+  };
+
+  const applyVideoElementPolicy = (video: HTMLVideoElement | null) => {
+    if (!video) return;
+    const disableRemotePlayback = Boolean(
+      playbackPolicyRef.current?.disableRemotePlayback
+    );
+    video.disableRemotePlayback = disableRemotePlayback;
+    if (disableRemotePlayback) {
+      video.setAttribute('disableRemotePlayback', '');
+    } else if (video.hasAttribute('disableRemotePlayback')) {
+      video.removeAttribute('disableRemotePlayback');
+    }
+  };
+
+  const getAppleDeviceDetectionInput = () => ({
+    userAgent:
+      typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+    platform: typeof navigator !== 'undefined' ? navigator.platform : undefined,
+    userAgentDataPlatform:
+      typeof navigator !== 'undefined'
+        ? (
+            navigator as Navigator & {
+              userAgentData?: { platform?: string };
+            }
+          ).userAgentData?.platform
+        : undefined,
+    maxTouchPoints:
+      typeof navigator !== 'undefined' ? navigator.maxTouchPoints : undefined,
+  });
+
+  const getApplePlaybackCapabilities = () => {
+    const isAppleDevice = detectAppleDevice(getAppleDeviceDetectionInput());
+    return {
+      isAppleDevice,
+      hasManagedMediaSource:
+        typeof window !== 'undefined' && 'ManagedMediaSource' in window,
+      hlsJsSupported: Hls.isSupported(),
+    };
+  };
+
+  const getPlaybackProbePlatform = () =>
+    detectPlaybackProbePlatform(getAppleDeviceDetectionInput());
+
+  const getPlaybackRuntimePlatform = (): 'apple-hlsjs' | 'hlsjs' =>
+    getPlaybackProbePlatform() === 'apple-hlsjs' ? 'apple-hlsjs' : 'hlsjs';
+
+  const logHlsPlaybackPolicy = (
+    directUrl: string,
+    playbackUrl: string | null,
+    policy: HlsPlaybackPolicyResult
+  ) => {
+    const logKey = JSON.stringify({
+      directUrl,
+      playbackUrl,
+      mode: policy.mode,
+      runtime: policy.runtime,
+      playlistFilter: policy.playlistFilter,
+      segmentMode: policy.segmentMode,
+      recoveryProfile: policy.recoveryProfile,
+      reason: policy.reason,
+    });
+
+    if (playbackPolicyLogKeysRef.current.has(logKey)) {
+      return;
+    }
+
+    playbackPolicyLogKeysRef.current.add(logKey);
+
+    console.info('[播放策略] 当前播放链路', {
+      directUrl,
+      playbackUrl,
+      playbackMode: policy.mode,
+      runtime: policy.runtime,
+      playlistFilter: policy.playlistFilter,
+      segmentMode: policy.segmentMode,
+      recoveryProfile: policy.recoveryProfile,
+      reason: policy.reason,
+    });
+
+    emitPlaybackDebugLog(
+      'playback-policy',
+      '已选择播放策略',
+      {
+        directUrl,
+        playbackUrl: policy.url,
+        playbackMode: policy.mode,
+        runtime: policy.runtime,
+        playlistFilter: policy.playlistFilter,
+        segmentMode: policy.segmentMode,
+        recoveryProfile: policy.recoveryProfile,
+        reason: policy.reason,
+      },
+      {
+        playbackUrl: policy.url,
+        policy,
+      }
+    );
+
+    if (policy.disableRemotePlayback) {
+      console.info(
+        '[播放策略][Apple MMS] 当前终端使用 hls.js 直连播放并禁用远程播放',
+        {
+          directUrl,
+          playbackMode: policy.mode,
+          runtime: policy.runtime,
+          segmentMode: policy.segmentMode,
+        }
+      );
+      return;
+    }
+  };
+
+  // 统一入口：把一次 timeupdate 喂进 playback-session reducer，
+  // 命中 Ad Skip Window 时由 onSkipAdWindow sink 经 seek 跳过。
+  // 返回本次是否触发了广告跳过（用于短路后续进度记录）。
+  const dispatchTimeupdateForAdSkip = (
+    video: HTMLVideoElement,
+    platform: 'apple-hlsjs' | 'hlsjs'
+  ) => {
+    if (!progressMediaEpochRef.current.ready) return false;
+    const sessionResult = dispatchPlaybackSessionEvent({
+      type: 'video.timeupdate',
+      nowMs: Date.now(),
+      platform,
+      snapshot: { currentTime: video.currentTime || 0 },
+    });
+    return sessionResult.effects.some(
+      (effect) => effect.type === 'skipAdWindow'
+    );
+  };
+
+  const showPlayerNotice = (art: any, message: string) => {
+    if (art?.notice) {
+      art.notice.show = message;
+    }
+  };
+
+  const updateCastControlElement = (
+    element: HTMLElement | undefined,
+    status: CastStatus,
+    label: string
+  ) => {
+    if (!element) return;
+    element.dataset.castStatus = status;
+    element.setAttribute('aria-label', label);
+  };
+
+  const removeHlsVideoRecoveryListeners = (video: HTMLVideoElement) => {
+    if (video.recoveryWaitingListener) {
+      video.removeEventListener('waiting', video.recoveryWaitingListener);
+      video.recoveryWaitingListener = undefined;
+    }
+
+    if (video.recoveryPlayingListener) {
+      video.removeEventListener('playing', video.recoveryPlayingListener);
+      video.recoveryPlayingListener = undefined;
+    }
+
+    if (video.recoveryCanplayListener) {
+      video.removeEventListener('canplay', video.recoveryCanplayListener);
+      video.recoveryCanplayListener = undefined;
+    }
+
+    if (video.recoveryErrorListener) {
+      video.removeEventListener('error', video.recoveryErrorListener);
+      video.recoveryErrorListener = undefined;
+    }
+
+    if (video.recoveryTimeupdateListener) {
+      video.removeEventListener('timeupdate', video.recoveryTimeupdateListener);
+      video.recoveryTimeupdateListener = undefined;
+    }
+
+    if (video.recoverySeekingListener) {
+      video.removeEventListener('seeking', video.recoverySeekingListener);
+      video.recoverySeekingListener = undefined;
+    }
+
+    if (video.recoverySeekedListener) {
+      video.removeEventListener('seeked', video.recoverySeekedListener);
+      video.recoverySeekedListener = undefined;
+    }
+  };
+
+  const disposeCurrentPlayer = () => {
+    startHlsPlaybackSession();
+    systemPausePendingRef.current = false;
+    clearTvPlayerControlBindings();
+    const player = artPlayerRef.current;
+    const video = player?.video as HTMLVideoElement | undefined;
+
+    if (video) {
+      removeHlsVideoRecoveryListeners(video);
+      stopVideoElementLoading(video);
+    }
+
+    if (player) {
+      try {
+        // The native destroy only clears its host, not a body-mounted player.
+        if (player.fullscreenWeb) player.fullscreenWeb = false;
+        player.destroy();
+      } catch (error) {
+        console.warn('销毁播放器失败:', error);
+      }
+      artPlayerRef.current = null;
+    }
+
+    resetPublishedPlayTime();
+  };
+
+  // Full identity init flips `loading` and unmounts the ArtPlayer host. Drop the
+  // stale instance so the next mount recreates instead of calling `.switch`.
+  useEffect(() => {
+    if (loading && artPlayerRef.current) {
+      disposeCurrentPlayer();
+    }
+    // Intentionally only react to the loading gate.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
+
+  const createCustomHlsJsLoader = (HlsModule: any) =>
+    class CustomHlsJsLoader extends HlsModule.DefaultConfig.loader {
+      constructor(config: any) {
+        super(config);
+        const load = this.load.bind(this);
+        this.load = function (context: any, config: any, callbacks: any) {
+          // 拦截manifest和level请求
+          if (
+            (context as any).type === 'manifest' ||
+            (context as any).type === 'level'
+          ) {
+            const onSuccess = callbacks.onSuccess;
+            callbacks.onSuccess = function (
+              response: any,
+              stats: any,
+              context: any
+            ) {
+              // 统一到 seek 式 Ad Skip Window（ADR 0004）：
+              // hls.js 不再物理改写 playlist 删除广告分片，改为把分析器
+              // 高置信候选（含已知规则命中）作为 Ad Skip Window 喂进
+              // playback-session reducer，由 seek 跳过。
+              if (response.data && typeof response.data === 'string') {
+                const originalContent = response.data;
+                const playlistUrl = response.url || context?.url;
+                const isHlsjsMediaPlaylist =
+                  originalContent.includes('#EXTINF');
+                if (isHlsjsMediaPlaylist && playlistUrl) {
+                  latestMediaPlaylistRef.current = {
+                    content: originalContent,
+                    url: playlistUrl,
+                  };
+                }
+                const analysis = isHlsjsMediaPlaylist
+                  ? analyzeM3U8AdCandidates(originalContent, playlistUrl)
+                  : null;
+                if (analysis) {
+                  const skipWindows = toHlsAdSkipWindows(analysis.candidates);
+                  // 媒体播放列表在换清晰度 / 恢复加载时会被重复拉取。仅在分析器
+                  // 种子真正变化时才重新载入并与持久窗口合并，避免重置
+                  // already-skipped 守卫。
+                  const nextSignature = skipWindows
+                    .map(getHlsAdSkipWindowKey)
+                    .join('|');
+                  const windowsChanged =
+                    nextSignature !==
+                    lastLoadedAnalyzerAdSkipSignatureRef.current;
+                  if (windowsChanged) {
+                    lastLoadedAnalyzerAdSkipSignatureRef.current =
+                      nextSignature;
+                    void loadMergedAdSkipWindows(skipWindows);
+                    emitPlaybackDebugLog(
+                      'hlsjs-ad-skip-window',
+                      'HLS.js 直连播放已载入广告跳过时间窗',
+                      {
+                        playlistUrl,
+                        playlistType: context?.type || null,
+                        removed: false,
+                        skipWindowCount: skipWindows.length,
+                        skipWindows,
+                        candidates: analysis.candidates,
+                        summary: analysis.summary,
+                        sourceKey: getCurrentSourceKey() || null,
+                        episodeIndex: currentEpisodeIndexRef.current,
+                      },
+                      {
+                        playbackUrl: playlistUrl || videoUrlRef.current,
+                      }
+                    );
+                  }
+                }
+                const debugInfo = analysis
+                  ? null
+                  : logDirectAdObserveDebug(
+                      playlistUrl,
+                      originalContent,
+                      context?.type
+                    );
+                if (debugInfo) {
+                  emitPlaybackDebugLog(
+                    'hlsjs-ad-observe',
+                    'HLS.js 直连播放广告信号观测完成',
+                    {
+                      playlistUrl,
+                      playlistType: context?.type || null,
+                      removed: false,
+                      removedLineCount: debugInfo.removedLineCount,
+                      wouldRemoveLineCount: debugInfo.removedLineCount,
+                      candidates: [],
+                      summary: debugInfo.summary,
+                      sourceKey: getCurrentSourceKey() || null,
+                      episodeIndex: currentEpisodeIndexRef.current,
+                    },
+                    {
+                      playbackUrl: playlistUrl || videoUrlRef.current,
+                    }
+                  );
+                }
+              }
+              return onSuccess(response, stats, context, null);
+            };
+          }
+          // 执行原始load方法
+          load(context, config, callbacks);
+        };
+      }
+    };
+
+  // 当集数索引变化时自动更新视频地址
+  useEffect(() => {
+    updateVideoUrlRef.current(detail, currentEpisodeIndex);
+  }, [detail, currentEpisodeIndex]);
+
+  // 指定线路先提交起播，同剧候选在后台补齐。
+  useEffect(() => {
+    const identityInit = consumePlayIdentityInitSkip(
+      skipPlayIdentityInitRef.current
+    );
+    if (identityInit.clearSkip) {
+      skipPlayIdentityInitRef.current = false;
+    }
+    if (!identityInit.runInit) {
+      return;
+    }
+
+    const initialize = (
+      options: {
+        retry?: boolean;
+        sourcesOnly?: boolean;
+        recover?: boolean;
+        selectedSource?: SearchResult;
+      } = {}
+    ) => {
+      playbackInitCleanupRef.current?.();
+      let cancelled = false;
+      const controller = new AbortController();
+      playbackInitCleanupRef.current = () => {
+        cancelled = true;
+        controller.abort();
+      };
+      const discoveryId = ++sourceDiscoveryIdRef.current;
+      sourcePreferenceAbortRef.current?.abort();
+      const preferenceController = new AbortController();
+      sourcePreferenceAbortRef.current = preferenceController;
+
+      const urlSource =
+        options.selectedSource?.source || searchParams.get('source') || '';
+      const urlId = options.selectedSource?.id || searchParams.get('id') || '';
+      const urlTitle = searchParams.get('title') || '';
+      const urlYear = searchParams.get('year') || '';
+      const urlSearchTitle = searchParams.get('stitle') || '';
+      const urlSearchType = searchParams.get('stype') || '';
+      const urlNeedPrefer =
+        !options.selectedSource && searchParams.get('prefer') === 'true';
+      const urlFromPlayRecord =
+        !options.selectedSource && searchParams.get('from') === 'playrecord';
+      const directEntry = Boolean(urlSource && urlId && !urlNeedPrefer);
+
+      if (!options.sourcesOnly) {
+        setCurrentSource(urlSource);
+        setCurrentId(urlId);
+        setVideoTitle(urlTitle);
+        setVideoYear(urlYear);
+        setSearchTitle(urlSearchTitle);
+        setNeedPrefer(urlNeedPrefer);
+        currentSourceRef.current = urlSource;
+        currentIdRef.current = urlId;
+        videoTitleRef.current = urlTitle;
+        videoYearRef.current = urlYear;
+        needPreferRef.current = urlNeedPrefer;
+        if (!options.retry) {
+          availableSourcesRef.current = [];
+          setAvailableSources([]);
+          beginPlaybackAttemptForEntry(urlTitle || urlSearchTitle, urlYear);
+        }
+      }
+
+      const publishCandidates = (results: SearchResult[]) => {
+        const merged = [...availableSourcesRef.current];
+        const known = new Set(
+          merged.map((source) => getSourceIdentityKey(source.source, source.id))
+        );
+        for (const source of results) {
+          const key = getSourceIdentityKey(source.source, source.id);
+          if (!known.has(key)) {
+            known.add(key);
+            merged.push(source);
+          }
+        }
+        availableSourcesRef.current = merged;
+        setAvailableSources(merged);
+        return merged;
+      };
+
+      const fetchSourceDetail = async (
+        source: string,
+        id: string
+      ): Promise<SearchResult[]> => {
+        try {
+          const detailResponse = await fetch(
+            `/api/detail?source=${source}&id=${id}&v=${SOURCE_DATA_VERSION}`,
+            { signal: controller.signal }
+          );
+          if (!detailResponse.ok) {
+            throw new Error('获取视频详情失败');
+          }
+          const detailData = (await detailResponse.json()) as SearchResult;
+          return detailData.source === source &&
+            detailData.id === id &&
+            detailData.episodes?.some(Boolean)
+            ? [detailData]
+            : [];
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') {
+            return [];
+          }
+          console.error('获取视频详情失败:', err);
+          return [];
+        }
+      };
+      const fetchSourcesData = async (
+        query: string
+      ): Promise<SearchResult[]> => {
+        // 根据搜索词获取全部源信息
+        try {
+          setSourceSearchLoading(true);
+          const response = await fetch(buildSourceSearchUrl(query), {
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            throw new Error('搜索失败');
+          }
+          const data = await response.json();
+
+          // 处理搜索结果，根据规则过滤
+          const results = data.results.filter(
+            (result: SearchResult) =>
+              result.title.replace(/\s/g, '').toLowerCase() ===
+                urlTitle.replace(/\s/g, '').toLowerCase() &&
+              (urlYear
+                ? result.year.toLowerCase() === urlYear.toLowerCase()
+                : true) &&
+              (urlSearchType
+                ? (urlSearchType === 'tv' && result.episodes.length > 1) ||
+                  (urlSearchType === 'movie' && result.episodes.length === 1)
+                : true)
+          );
+          return results;
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') {
+            return [];
+          }
+          if (!cancelled) {
+            setSourceSearchError(
+              err instanceof Error ? err.message : '搜索失败'
+            );
+          }
+          return [];
+        } finally {
+          if (!cancelled) {
+            setSourceSearchLoading(false);
+          }
+        }
+      };
+
+      const fetchPlaybackHistory =
+        async (): Promise<PlaybackHistoryRecord | null> => {
+          if (urlSource && urlId) {
+            try {
+              const allRecords = await getAllPlayRecords();
+              if (cancelled) return null;
+              const contentKey = buildWatchProgressContentKey({
+                title: urlSearchTitle || urlTitle,
+                year: urlYear,
+              });
+              const latest = planLatestWatchProgressForContent({
+                contentKey,
+                records: allRecords as Record<
+                  string,
+                  import('@/lib/types').PlayRecord
+                >,
+                legacyRoute: { source: urlSource, id: urlId },
+                authorityMode: getWatchProgressAuthorityMode(),
+              });
+
+              if (latest.record) {
+                return {
+                  index: latest.record.index,
+                  play_time: latest.record.play_time,
+                  total_time: latest.record.total_time,
+                  title: latest.record.title,
+                  year: latest.record.year,
+                };
+              }
+            } catch (err) {
+              console.error('读取播放记录失败:', err);
+            }
+          }
+
+          return null;
+        };
+
+      const initAll = async () => {
+        if (!urlSource && !urlId && !urlTitle && !urlSearchTitle) {
+          setPlaybackError('缺少必要参数', 'missing-params');
+          setLoading(false);
+          return;
+        }
+        setSourceSearchLoading(true);
+        if (!options.sourcesOnly) setLoading(true);
+        setError(null);
+        if (!options.retry) {
+          setPrecomputedVideoInfo(new Map());
+          setPrecomputedSourceStatuses(new Map());
+          setSourceSelectionScores(new Map());
+        }
+
+        try {
+          setSourceSearchError(null);
+          dispatchPlaybackSessionEvent({
+            type: 'sources.discoveryStarted',
+            discoveryId,
+          });
+          if (options.sourcesOnly) {
+            const results = await fetchSourcesData(urlSearchTitle || urlTitle);
+            if (cancelled) return;
+            publishCandidates(results);
+            syncPlaybackSessionSources();
+            dispatchPlaybackSessionEvent({
+              type: 'sources.discoveryFinished',
+              discoveryId,
+              nowMs: Date.now(),
+              snapshot: getCurrentVideoSnapshot(),
+            });
+            if (options.recover)
+              await trySwitchToNextAvailableSource('继续尝试剩余播放线路');
+            else
+              dispatchPlaybackSessionEvent({
+                type: 'startup.sourcesReady',
+                nowMs: performance.now(),
+              });
+            return;
+          }
+          let committed = false;
+          let searchResults: SearchResult[] = [];
+          let detailResults: SearchResult[] = [];
+          const searchPromise = fetchSourcesData(
+            urlSearchTitle || urlTitle
+          ).then((results) => {
+            searchResults = results;
+            if (!cancelled && !committed) publishCandidates(results);
+            return results;
+          });
+          let historyRecord: PlaybackHistoryRecord | null = null;
+
+          if (directEntry) {
+            const detailPromise = (
+              options.selectedSource
+                ? Promise.resolve([options.selectedSource])
+                : fetchSourceDetail(urlSource, urlId)
+            ).then((results) => {
+              detailResults = results;
+              return results;
+            });
+            historyRecord = await fetchPlaybackHistory();
+            if (cancelled) return;
+            const episodeParam = searchParams.get('episode');
+            const requestedEpisode = Math.max(
+              0,
+              episodeParam
+                ? Number.parseInt(episodeParam, 10) - 1
+                : (historyRecord?.index ?? 1) - 1
+            );
+            const firstRequested = (results: SearchResult[]) => {
+              const target = results.find(
+                (source) =>
+                  source.source === urlSource &&
+                  source.id === urlId &&
+                  source.episodes?.some(Boolean) &&
+                  (!(urlFromPlayRecord || historyRecord || episodeParam) ||
+                    source.episodes[requestedEpisode])
+              );
+              if (!target) throw new Error('指定线路尚未获取到有效详情');
+              return target;
+            };
+            const target = await Promise.any([
+              detailPromise.then(firstRequested),
+              searchPromise.then(firstRequested),
+            ]).catch(() => null);
+            if (cancelled) return;
+            if (options.selectedSource && !target) {
+              setPlaybackError(
+                `当前线路暂未提供第 ${requestedEpisode + 1} 集`,
+                'missing-episode'
+              );
+              return;
+            }
+            if (target) {
+              detailResults = [target];
+            }
+            if (
+              !target ||
+              (urlFromPlayRecord &&
+                (!target.episodes[requestedEpisode] ||
+                  buildPlaybackSessionSourceStatuses([target]).get(
+                    getSourceIdentityKey(target.source, target.id)
+                  )?.kind === 'unavailable'))
+            ) {
+              await searchPromise;
+            }
+            if (target) {
+              searchResults = searchResults.map((source) =>
+                source.source === target.source && source.id === target.id
+                  ? target
+                  : source
+              );
+            }
+          } else {
+            await searchPromise;
+            if (
+              urlSource &&
+              urlId &&
+              !searchResults.some(
+                (source) => source.source === urlSource && source.id === urlId
+              )
+            ) {
+              detailResults = await fetchSourceDetail(urlSource, urlId);
+            }
+            historyRecord = await fetchPlaybackHistory();
+          }
+          if (cancelled) return;
+
+          let sourcesInfo = searchResults;
+          let detailData: SearchResult | null = searchResults[0] || null;
+          let fellBackFromHistory = false;
+          let restoredEpisodeIndex: number | null = null;
+          let restoredResumeTime: number | null = null;
+
+          if (urlSource && urlId) {
+            const urlEpisodeParam = searchParams.get('episode');
+            const urlEpisodeIndex =
+              urlEpisodeParam == null || urlEpisodeParam === ''
+                ? null
+                : Math.max(0, Number.parseInt(urlEpisodeParam, 10) - 1);
+
+            const recovery = resolvePlaybackHistoryRecovery({
+              currentSource: urlSource,
+              currentId: urlId,
+              searchResults,
+              detailResults,
+              isFromPlayRecord: urlFromPlayRecord,
+              historyRecord,
+              urlEpisodeIndex,
+              contentKey: buildWatchProgressContentKey({
+                title: urlSearchTitle || urlTitle,
+                year: urlYear,
+              }),
+              sourceStatuses: buildPlaybackSessionSourceStatuses([
+                ...searchResults,
+                ...detailResults,
+              ]),
+            });
+
+            if (!recovery.detail) {
+              if (cancelled) return;
+              if (!urlFromPlayRecord && retryWithAltIfPossible()) return;
+              setPlaybackError(
+                recovery.error || '未找到匹配结果',
+                recovery.errorKind === 'missing-episode'
+                  ? 'missing-episode'
+                  : urlFromPlayRecord
+                  ? 'history-expired'
+                  : 'not-found'
+              );
+              setLoading(false);
+              return;
+            }
+
+            sourcesInfo = recovery.sources;
+            detailData = recovery.detail;
+            fellBackFromHistory = recovery.fellBackFromHistory;
+            restoredEpisodeIndex = recovery.resumeEpisodeIndex;
+            restoredResumeTime = recovery.resumeTime;
+            if (restoredEpisodeIndex != null) {
+              currentEpisodeIndexRef.current = restoredEpisodeIndex;
+            }
+          }
+
+          if (!detailData || sourcesInfo.length === 0) {
+            if (cancelled) return;
+            if (!urlFromPlayRecord && retryWithAltIfPossible()) return;
+            setPlaybackError(
+              '未找到匹配结果',
+              urlFromPlayRecord ? 'history-expired' : 'not-found'
+            );
+            setLoading(false);
+            return;
+          }
+
+          // 指定源和id且无需优选
+          if (
+            urlSource &&
+            urlId &&
+            !needPreferRef.current &&
+            !fellBackFromHistory
+          ) {
+            const target = sourcesInfo.find(
+              (source) => source.source === urlSource && source.id === urlId
+            );
+            if (target) {
+              detailData = target;
+            } else {
+              if (cancelled) return;
+              if (retryWithAltIfPossible()) return;
+              setPlaybackError('未找到匹配结果', 'not-found');
+              setLoading(false);
+              return;
+            }
+          }
+
+          // 未指定源和 id 或需要优选，且开启优选开关
+          if (
+            (!urlSource ||
+              !urlId ||
+              needPreferRef.current ||
+              fellBackFromHistory) &&
+            optimizationEnabled
+          ) {
+            const preferredSource = await preferBestSource(
+              sourcesInfo.filter(
+                (source) =>
+                  restoredEpisodeIndex == null ||
+                  Boolean(source.episodes[restoredEpisodeIndex])
+              ),
+              {
+                signal: preferenceController.signal,
+              }
+            );
+            if (cancelled) return;
+            if (!preferredSource) {
+              setPlaybackError(
+                '当前没有可直连的播放源，请稍后重试',
+                'source-unavailable'
+              );
+              setLoading(false);
+              return;
+            }
+            detailData = preferredSource;
+          } else {
+            updateSourceSelectionScores(
+              sourcesInfo,
+              precomputedSourceStatusesRef.current,
+              precomputedVideoInfoRef.current
+            );
+          }
+
+          if (!(await waitForStartupWork()) || cancelled) return;
+          committed = true;
+
+          availableSourcesRef.current = sourcesInfo;
+          setAvailableSources(sourcesInfo);
+          console.log(detailData.source, detailData.id);
+
+          setNeedPrefer(false);
+          setCurrentSource(detailData.source);
+          setCurrentId(detailData.id);
+          setVideoYear(detailData.year);
+          setVideoTitle(detailData.title || videoTitleRef.current);
+          setVideoCover(detailData.poster);
+          setDetail(detailData);
+          currentSourceRef.current = detailData.source;
+          currentIdRef.current = detailData.id;
+          detailRef.current = detailData;
+          videoTitleRef.current = detailData.title || urlTitle;
+          videoYearRef.current = detailData.year;
+
+          if (restoredEpisodeIndex != null) {
+            setCurrentEpisodeIndex(restoredEpisodeIndex);
+            const historySourceKey = getSourceIdentityKey(
+              detailData.source,
+              detailData.id
+            );
+            const seedPlayTime =
+              historyRecord && historyRecord.index - 1 === restoredEpisodeIndex
+                ? historyRecord.play_time
+                : restoredResumeTime ?? 0;
+            const escape = planStallEscapeResume({
+              currentPlayTime: seedPlayTime,
+              badPoints: playbackSessionStateRef.current.badPoints,
+              sourceKey: historySourceKey,
+              mode: 'same-source',
+            });
+            // Only reinforce an already-known stuck point on refresh; never mark
+            // ordinary continue-watching resumes as bad points.
+            if (
+              escape.action === 'skip-forward' &&
+              escape.recordBadPointAt != null
+            ) {
+              rememberCurrentPlaybackBadPoint(
+                escape.recordBadPointAt,
+                historySourceKey
+              );
+            }
+            resumeTimeRef.current =
+              restoredResumeTime ?? escape.resumeTime ?? 0;
+            resumeEpisodeIndexRef.current = restoredEpisodeIndex;
+          } else if (currentEpisodeIndex >= detailData.episodes.length) {
+            setCurrentEpisodeIndex(0);
+          }
+
+          // 规范URL参数
+          const newUrl = new URL(window.location.href);
+          newUrl.searchParams.set('source', detailData.source);
+          newUrl.searchParams.set('id', detailData.id);
+          newUrl.searchParams.set('year', detailData.year);
+          // Some detail APIs return an empty title; never wipe a good URL title
+          // (that would churn playIdentityKey and re-enter init mid-flight).
+          const resolvedTitle = resolvePlayUrlTitle({
+            detailTitle: detailData.title,
+            urlTitle,
+            fallbackTitle: videoTitleRef.current,
+          });
+          if (resolvedTitle) {
+            newUrl.searchParams.set('title', resolvedTitle);
+          }
+          newUrl.searchParams.delete('prefer');
+          // This rewrite only records what init already resolved. Letting it
+          // re-enter init would wipe the preference results just gathered and,
+          // with prefer gone, never rank sources again for this title.
+          if (
+            shouldSkipPlayIdentityInitForUrlRewrite(
+              new URLSearchParams(window.location.search),
+              newUrl.searchParams
+            )
+          ) {
+            skipPlayIdentityInitRef.current = true;
+          }
+          window.history.replaceState({}, '', newUrl.toString());
+
+          void searchPromise.then((results) => {
+            if (cancelled) return;
+            const merged = publishCandidates(results);
+            updateSourceSelectionScores(
+              merged,
+              precomputedSourceStatusesRef.current,
+              precomputedVideoInfoRef.current
+            );
+            syncPlaybackSessionSources();
+            const finished = dispatchPlaybackSessionEvent({
+              type: 'sources.discoveryFinished',
+              discoveryId,
+              nowMs: Date.now(),
+              snapshot: getCurrentVideoSnapshot(),
+            });
+            const switchEffect = finished.effects.find(
+              (
+                effect
+              ): effect is Extract<
+                PlaybackSessionEffect,
+                { type: 'switchSource' }
+              > => effect.type === 'switchSource'
+            );
+            if (switchEffect) {
+              void runAutoRecoverySourceSwitch(
+                switchEffect,
+                '候选线路已获取，自动恢复播放'
+              );
+            }
+            if (
+              directEntry &&
+              !fellBackFromHistory &&
+              optimizationEnabled &&
+              merged.length > 1
+            ) {
+              void preferBestSource(merged, {
+                signal: preferenceController.signal,
+              }).catch((error) => {
+                console.warn('后台线路优选失败', error);
+              });
+            }
+          });
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') return;
+          if (!cancelled) {
+            setPlaybackError(
+              err instanceof Error ? err.message : '初始化播放失败',
+              'generic'
+            );
+          }
+        } finally {
+          if (!cancelled && !options.sourcesOnly) {
+            setLoading(false);
+          }
+        }
+      };
+
+      void initAll();
+    };
+    startupInitRef.current = initialize;
+    initialize();
+
+    // Internal URL rewrites keep this discovery alive; only a real entry or
+    // unmount cancels it, otherwise early startup would abort its own search.
+  }, [playIdentityKey]);
+
+  useEffect(
+    () => () => {
+      playbackInitCleanupRef.current?.();
+      sourcePreferenceAbortRef.current?.abort();
+    },
+    []
+  );
+
+  // 处理换源
+  const handleSourceChange = async (
+    newSource: string,
+    newId: string,
+    newTitle: string,
+    options: SourceChangeOptions = {}
+  ): Promise<boolean> => {
+    if (options.autoRecovery && !canStartStartupWork()) return false;
+    try {
+      // 显示换源加载状态
+      dispatchVideoPlaybackUi({
+        type: 'loading.start',
+        stage: 'sourceChanging',
+      });
+      // 旧源清单不能用于新源的结构块吸附
+      latestMediaPlaylistRef.current = null;
+      clearEndedAutoAdvanceTimer();
+      sourceSwitchSavePendingRef.current = false;
+      sourceSwitchAutoPlayPendingRef.current = false;
+      sourceDurationBeforeSwitchRef.current =
+        artPlayerRef.current?.duration || null;
+
+      // 记录当前播放进度（仅在同一集数切换时恢复）。Prefer the snapshot so a
+      // briefly collapsed media currentTime does not wipe Recovery Resume Time.
+      const currentPlayTime = getCurrentVideoSnapshot().currentTime;
+      console.log('换源前当前播放时间:', currentPlayTime);
+
+      const sourceList =
+        availableSourcesRef.current.length > 0
+          ? availableSourcesRef.current
+          : availableSources;
+      const newDetail = sourceList.find(
+        (source) => source.source === newSource && source.id === newId
+      );
+      if (!newDetail) {
+        dispatchVideoPlaybackUi({ type: 'loading.end' });
+        setPlaybackError('未找到匹配结果', 'not-found');
+        return false;
+      }
+
+      const rememberedStatus = getRememberedSourceStatusForSource(
+        getSourceIdentityKey(newDetail.source, newDetail.id),
+        newDetail.episodes
+      );
+      if (rememberedStatus?.kind === 'unavailable') {
+        dispatchVideoPlaybackUi({ type: 'loading.end' });
+        const message = rememberedStatus.reason || '该播放源当前不可用';
+        // Stay on the line that is still playing; only a page with no live
+        // player falls back to the error view.
+        if (artPlayerRef.current) {
+          if (!options.autoRecovery) {
+            showPlayerNotice(
+              artPlayerRef.current,
+              `该线路近期不可用：${message}`
+            );
+          }
+        } else {
+          setPlaybackError(message, 'source-unavailable');
+        }
+        return false;
+      }
+
+      // 尝试跳转到当前正在播放的集数
+      const activeEpisodeIndex = currentEpisodeIndexRef.current;
+      const targetIndex = getSourceSwitchTargetEpisodeIndex({
+        currentEpisodeIndex: activeEpisodeIndex,
+        episodeCount: newDetail.episodes?.length || 0,
+        requireCurrentEpisode: Boolean(options.autoRecovery),
+      });
+
+      if (targetIndex === null) {
+        dispatchVideoPlaybackUi({ type: 'loading.end' });
+        emitPlaybackDebugLog(
+          'switch-source-skip-episode-mismatch',
+          '候选播放源不包含当前集，已跳过自动切源',
+          {
+            reason: options.reason,
+            nextSource: newSource,
+            nextId: newId,
+            currentEpisodeIndex: activeEpisodeIndex,
+            nextEpisodeCount: newDetail.episodes?.length || 0,
+          }
+        );
+        return false;
+      }
+
+      if (!options.autoRecovery && playbackQualityRef.current.canRetry()) {
+        playbackQualityRef.current.startRound('manual-source', targetIndex);
+        dispatchPlaybackSessionEvent({
+          type: 'startup.retry',
+          nowMs: performance.now(),
+        });
+      }
+      if (!canStartStartupWork()) return false;
+      setInPlayerFailure(null);
+      setSourceSwitchProgress((progress) =>
+        options.autoRecovery
+          ? {
+              attempt: (progress?.attempt ?? 0) + 1,
+              sourceName: newDetail.source_name || newDetail.source,
+            }
+          : null
+      );
+      startHlsPlaybackSession();
+      resetHlsRecoveryCounters();
+      sourceFallbackAttemptedRef.current = false;
+
+      const plannedResumeTime =
+        typeof options.resumeTime === 'number' && options.resumeTime > 0
+          ? options.resumeTime
+          : resumeTimeRef.current;
+      const nextSourceKey = getSourceIdentityKey(newSource, newId);
+      const resumePlan =
+        options.autoRecovery && typeof options.resumeTime === 'number'
+          ? {
+              resumeTime: options.resumeTime,
+              saveAfterCanPlay: options.resumeTime > 0,
+              action: 'none' as const,
+              recordBadPointAt: null,
+            }
+          : getSourceSwitchResumePlan({
+              currentEpisodeIndex: activeEpisodeIndex,
+              targetEpisodeIndex: targetIndex,
+              currentPlayTime,
+              existingResumeTime: plannedResumeTime,
+              badPoints: playbackSessionStateRef.current.badPoints,
+              currentSourceKey: getCurrentSourceKey(),
+              targetSourceKey: nextSourceKey,
+            });
+      if (
+        resumePlan.recordBadPointAt != null &&
+        (options.autoRecovery || resumePlan.action === 'skip-forward')
+      ) {
+        rememberCurrentPlaybackBadPoint(
+          resumePlan.recordBadPointAt,
+          getCurrentSourceKey()
+        );
+      }
+      resumeTimeRef.current = resumePlan.resumeTime;
+      resumeEpisodeIndexRef.current = targetIndex;
+      sourceSwitchSavePendingRef.current = resumePlan.saveAfterCanPlay;
+      sourceSwitchAutoPlayPendingRef.current = Boolean(
+        options.autoPlayAfterReady
+      );
+      sourceSwitchAutomaticRef.current = Boolean(options.autoRecovery);
+      skipNextPlayHistoryRef.current = true;
+      scheduleSourceChangeTimeout({
+        source: newDetail,
+        targetIndex,
+        resumeTime: resumePlan.resumeTime,
+        reason: options.reason,
+        // Prefer the direct episode URL as a hint; updateVideoUrl overwrites
+        // with the resolved playback-policy URL when the player reloads.
+        playbackUrl: newDetail.episodes?.[targetIndex] || undefined,
+      });
+
+      if (options.autoRecovery) {
+        emitPlaybackDebugLog(
+          'switch-source-resume-planned',
+          '已规划自动切源恢复点',
+          {
+            reason: options.reason,
+            nextSource: newSource,
+            nextId: newId,
+            currentEpisodeIndex: activeEpisodeIndex,
+            targetEpisodeIndex: targetIndex,
+            currentPlayTime,
+            resumeTime: resumePlan.resumeTime,
+            autoPlayAfterReady: sourceSwitchAutoPlayPendingRef.current,
+          }
+        );
+      }
+
+      // 更新URL参数（不刷新页面）。Next 会把 replaceState 同步进 useSearchParams，
+      // 从而改变 playIdentityKey；跳过随之而来的那一次全量 init，避免 loading 门闸
+      // 卸掉 ArtPlayer 宿主却留下 stale artPlayerRef。
+      const newUrl = new URL(window.location.href);
+      newUrl.searchParams.set('source', newSource);
+      newUrl.searchParams.set('id', newId);
+      newUrl.searchParams.set('year', newDetail.year);
+      const switchedTitle = resolvePlayUrlTitle({
+        detailTitle: newDetail.title,
+        urlTitle: newUrl.searchParams.get('title'),
+        fallbackTitle: newTitle,
+      });
+      if (switchedTitle) {
+        newUrl.searchParams.set('title', switchedTitle);
+      }
+      skipPlayIdentityInitRef.current = true;
+      window.history.replaceState({}, '', newUrl.toString());
+
+      setVideoTitle(switchedTitle || newDetail.title || newTitle);
+      setVideoYear(newDetail.year);
+      setVideoCover(newDetail.poster);
+      // Keep identity refs in lockstep with the in-flight source change so
+      // MANIFEST_PARSED / canplay gates do not compare against the old source.
+      currentSourceRef.current = newSource;
+      currentIdRef.current = newId;
+      setCurrentSource(newSource);
+      setCurrentId(newId);
+      setDetail(newDetail);
+      setCurrentEpisodeIndex(targetIndex);
+      // A rewind on the line being left must not block the new line from
+      // adopting a further server playhead.
+      userRewoundRef.current = false;
+      if (!options.autoRecovery) {
+        dispatchPlaybackSessionEvent({
+          type: 'user.switchSource',
+          sourceKey: nextSourceKey,
+          nowMs: Date.now(),
+        });
+      }
+      return true;
+    } catch (err) {
+      // 隐藏换源加载状态
+      dispatchVideoPlaybackUi({ type: 'loading.end' });
+      setPlaybackError(err instanceof Error ? err.message : '换源失败');
+      return false;
+    }
+  };
+
+  const handleOpenRecoveryPanel = (tab: 'episodes' | 'sources') => {
+    clearWaitingRecoveryTimer();
+    clearSourceChangeTimeoutTimer();
+    artPlayerRef.current?.video?.hls?.stopLoad();
+    dispatchPlaybackSessionEvent({ type: 'recovery.cancel' });
+    dispatchVideoPlaybackUi({ type: 'loading.end' });
+    setInPlayerFailure(null);
+    setEpisodeSelectorTab(tab);
+    setIsEpisodeSelectorCollapsed(false);
+  };
+
+  const revealDrainedPlaybackFailure = (video: HTMLVideoElement) => {
+    if (
+      artPlayerRef.current?.video !== video ||
+      video.seeking ||
+      (video.readyState >= 3 && getForwardBufferSecondsFromVideo(video) > 0.25)
+    )
+      return;
+    setInPlayerFailure((failure) =>
+      failure?.deferred ? { ...failure, deferred: false } : failure
+    );
+  };
+
+  const reloadCurrentMedia = (preserveFailed: boolean) => {
+    const player = artPlayerRef.current;
+    const source = detailRef.current;
+    if (!source || !videoUrlRef.current || !canStartStartupWork()) return;
+    const resumeTime =
+      resumeTimeRef.current ?? getCurrentVideoSnapshot().currentTime;
+    dispatchPlaybackSessionEvent({
+      type: 'user.switchSource',
+      sourceKey: getCurrentSourceKey(),
+      nowMs: Date.now(),
+    });
+    if (!preserveFailed) autoRecoveredSourceKeysRef.current = new Set();
+    syncPlaybackSessionSources();
+    startHlsPlaybackSession();
+    resetHlsRecoveryCounters();
+    clearEndedAutoAdvanceTimer();
+    resumeTimeRef.current = resumeTime;
+    resumeEpisodeIndexRef.current = currentEpisodeIndexRef.current;
+    skipNextPlayHistoryRef.current = true;
+    hlsRecoveryStateRef.current.lastPlaybackTime = resumeTime;
+    sourceSwitchSavePendingRef.current = resumeTime > 0;
+    sourceSwitchAutoPlayPendingRef.current = true;
+    sourceSwitchAutomaticRef.current = false;
+    setInPlayerFailure(null);
+    setSourceSwitchProgress(null);
+    dispatchVideoPlaybackUi({ type: 'loading.start', stage: 'initing' });
+    scheduleSourceChangeTimeout({
+      source,
+      targetIndex: currentEpisodeIndexRef.current,
+      resumeTime,
+      playbackUrl: videoUrlRef.current,
+      reason: '用户重试当前线路',
+    });
+    // ArtPlayer's switch setter ignores an unchanged URL; url reloads its loader.
+    if (player && isArtPlayerBoundToContainer(player, artRef.current))
+      player.url = videoUrlRef.current;
+    else setPlayerSetupGeneration((generation) => generation + 1);
+  };
+
+  const handleRetryPlayback = () => {
+    if (playbackQualityRef.current.canRetry()) {
+      playbackQualityRef.current.startRound(
+        'continue',
+        currentEpisodeIndexRef.current
+      );
+      dispatchPlaybackSessionEvent({
+        type: 'startup.retry',
+        nowMs: performance.now(),
+      });
+    }
+    reloadCurrentMedia(false);
+  };
+
+  const handleStartupContinue = () => {
+    const interrupted =
+      playbackSessionStateRef.current.startup?.interruptedSourceKey;
+    const failed = playbackSessionStateRef.current.startup?.failedSourceKeys;
+    playbackQualityRef.current.choose('continue');
+    playbackQualityRef.current.startRound(
+      'continue',
+      currentEpisodeIndexRef.current
+    );
+    dispatchPlaybackSessionEvent({
+      type: 'startup.retry',
+      nowMs: performance.now(),
+    });
+    setError(null);
+    if (!detailRef.current || !videoUrlRef.current) {
+      startupInitRef.current?.({ retry: true });
+    } else if (
+      interrupted === getCurrentSourceKey() &&
+      !failed?.has(interrupted)
+    ) {
+      reloadCurrentMedia(true);
+    } else {
+      dispatchVideoPlaybackUi({ type: 'loading.start', stage: 'initing' });
+      startupInitRef.current?.({
+        retry: true,
+        sourcesOnly: true,
+        recover: true,
+      });
+    }
+  };
+
+  const handleStartupManual = () => {
+    playbackQualityRef.current.choose('manual');
+    dispatchPlaybackSessionEvent({
+      type: 'startup.chooseSource',
+      nowMs: performance.now(),
+    });
+    setEpisodeSelectorTab('sources');
+    setIsEpisodeSelectorCollapsed(false);
+  };
+
+  const sourceSelectionGeneration = sourceSelectionGenerationRef.current;
+  const handleStartupManualSource = async (
+    source: string,
+    id: string,
+    title: string,
+    options: SourceChangeOptions = {}
+  ) => {
+    // The selector may await a probe before calling this captured handler.
+    dispatchPlaybackSessionEvent({
+      type: 'startup.tick',
+      nowMs: performance.now(),
+      snapshot: getCurrentVideoSnapshot(),
+    });
+    if (sourceSelectionGeneration !== sourceSelectionGenerationRef.current)
+      return false;
+    if (detailRef.current && !loading) {
+      if (
+        startupPresentation &&
+        source === currentSourceRef.current &&
+        id === currentIdRef.current
+      ) {
+        playbackQualityRef.current.startRound(
+          'manual-source',
+          currentEpisodeIndexRef.current
+        );
+        dispatchPlaybackSessionEvent({
+          type: 'startup.retry',
+          nowMs: performance.now(),
+        });
+        reloadCurrentMedia(true);
+        return true;
+      }
+      return handleSourceChange(source, id, title, options);
+    }
+    const selectedSource = availableSourcesRef.current.find(
+      (item) => item.source === source && item.id === id
+    );
+    if (!selectedSource) return false;
+    playbackQualityRef.current.startRound(
+      'manual-source',
+      currentEpisodeIndexRef.current
+    );
+    dispatchPlaybackSessionEvent({
+      type: 'startup.retry',
+      nowMs: performance.now(),
+    });
+    startupInitRef.current?.({ retry: true, selectedSource });
+    return true;
+  };
+
+  const handleStartupReloadSources = () => {
+    playbackQualityRef.current.startRound(
+      'continue',
+      currentEpisodeIndexRef.current
+    );
+    dispatchPlaybackSessionEvent({
+      type: 'startup.retry',
+      nowMs: performance.now(),
+      mode: 'sources-only',
+    });
+    startupInitRef.current?.({ retry: true, sourcesOnly: true });
+  };
+
+  const handleStartupLeave = () => {
+    playbackQualityRef.current.choose('leave');
+    dispatchPlaybackSessionEvent({
+      type: 'startup.cancel',
+      nowMs: performance.now(),
+    });
+    router.back();
+  };
+
+  useEffect(() => {
+    document.addEventListener('keydown', handleKeyboardShortcuts);
+    return () => {
+      document.removeEventListener('keydown', handleKeyboardShortcuts);
+    };
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // 集数切换
+  // ---------------------------------------------------------------------------
+  // 处理集数切换
+  const clearEndedAutoAdvanceTimer = () => {
+    endedAutoAdvancePendingRef.current = false;
+    if (endedAutoAdvanceTimerRef.current != null) {
+      window.clearTimeout(endedAutoAdvanceTimerRef.current);
+      endedAutoAdvanceTimerRef.current = null;
+    }
+  };
+
+  const beginEpisodeProgressEpoch = (
+    episodeIndex: number,
+    resumeHistory = false
+  ) => {
+    qualityFrameCleanupRef.current?.();
+    playbackQualityRef.current.startRound('episode', episodeIndex, true);
+    dispatchPlaybackSessionEvent({
+      type: 'startup.started',
+      nowMs: performance.now(),
+      hidden: document.visibilityState === 'hidden',
+    });
+    setInPlayerFailure(null);
+    progressMediaEpochRef.current = { episodeIndex, ready: false };
+    episodeMetadataPendingRef.current = true;
+    episodePreviousHlsRef.current =
+      (artPlayerRef.current?.video as HTMLVideoElement | undefined)?.hls ??
+      null;
+    episodeHistoryPendingRef.current = resumeHistory;
+    skipNextPlayHistoryRef.current = false;
+    // A rewind, playhead, last save, or queued resume from the episode being
+    // left must not travel with the page onto the next episode.
+    userRewoundRef.current = false;
+    currentPlayTimeRef.current = 0;
+    hlsRecoveryStateRef.current.lastPlaybackTime = 0;
+    lastSavedSnapshotRef.current = null;
+    resumeTimeRef.current = null;
+    resumeEpisodeIndexRef.current = null;
+    sourceSwitchSavePendingRef.current = false;
+    sourceDurationBeforeSwitchRef.current = null;
+  };
+
+  const switchToEpisodeIndex = (episodeIndex: number) => {
+    const d = detailRef.current;
+    const idx = currentEpisodeIndexRef.current;
+    if (!d?.episodes || episodeIndex < 0 || episodeIndex >= d.episodes.length) {
+      return;
+    }
+    if (episodeIndex === idx) {
+      return;
+    }
+    const skipLeavingSave = shouldSkipLeavingProgressSave({
+      pendingEndedAutoAdvance:
+        endedAutoAdvancePendingRef.current ||
+        endedAutoAdvanceTimerRef.current != null,
+    });
+    clearEndedAutoAdvanceTimer();
+    const leaving = resolveEpisodeProgressSnapshot({
+      episodeIndex: idx,
+      playTime: artPlayerRef.current?.currentTime ?? 0,
+      totalTime: artPlayerRef.current?.duration ?? 0,
+    });
+    const result = dispatchPlaybackSessionEvent({
+      type: 'user.switchEpisode',
+      episodeIndex,
+      nowMs: Date.now(),
+    });
+    beginEpisodeProgressEpoch(episodeIndex, true);
+    if (!skipLeavingSave) {
+      void executeSaveProgressEffects(result.effects, {
+        playTime: leaving.playTime,
+        totalTime: leaving.totalTime,
+      });
+    }
+    setCurrentEpisodeIndex(episodeIndex);
+  };
+
+  const handleEpisodeChange = (episodeNumber: number) => {
+    // episodeNumber是显示的集数（从1开始），需要转换为索引（从0开始）
+    switchToEpisodeIndex(episodeNumber - 1);
+  };
+
+  const handlePreviousEpisode = () => {
+    switchToEpisodeIndex(currentEpisodeIndexRef.current - 1);
+  };
+
+  const handleNextEpisode = () => {
+    switchToEpisodeIndex(currentEpisodeIndexRef.current + 1);
+  };
+
+  // ---------------------------------------------------------------------------
+  // 键盘快捷键
+  // ---------------------------------------------------------------------------
+  // 处理全局快捷键
+  const handleKeyboardShortcuts = (e: KeyboardEvent) => {
+    if (
+      isTvModeRef.current &&
+      (e.key === 'Escape' || e.key === 'BrowserBack' || e.keyCode === 4) &&
+      !document.querySelector('[aria-modal="true"]')
+    ) {
+      const art = artPlayerRef.current;
+      if (!art) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!returnFromTvPlayer()) router.back();
+      return;
+    }
+    // 忽略输入框中的按键事件
+    if (
+      (e.target as HTMLElement).tagName === 'INPUT' ||
+      (e.target as HTMLElement).tagName === 'TEXTAREA'
+    )
+      return;
+
+    if (isTvModeRef.current && isTvDirectionalKey(e.key)) {
+      const art = artPlayerRef.current;
+      const player = art?.template?.$player as HTMLElement | undefined;
+      const activeElement = document.activeElement as HTMLElement | null;
+      const activeControl = activeElement?.closest<HTMLElement>(
+        '[data-tv-player-control="true"]'
+      );
+      const hasFocusedControl = Boolean(
+        player && activeControl && player.contains(activeControl)
+      );
+
+      if (
+        art &&
+        player &&
+        shouldWakeTvPlayerControls({
+          key: e.key,
+          isTvMode: true,
+          isFullscreen: Boolean(art.fullscreen || art.fullscreenWeb),
+          controlsVisible: Boolean(art.controls.show),
+          hasFocusedControl,
+        })
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        const target =
+          (tvLastPlayerControlRef.current?.isConnected &&
+          player.contains(tvLastPlayerControlRef.current)
+            ? tvLastPlayerControlRef.current
+            : null) ||
+          player.querySelector<HTMLElement>('.art-control-playAndPause');
+
+        art.controls.show = true;
+        window.requestAnimationFrame(() => target?.focus());
+      }
+      return;
+    }
+
+    // Alt + 左箭头 = 上一集
+    if (e.altKey && e.key === 'ArrowLeft') {
+      if (detailRef.current && currentEpisodeIndexRef.current > 0) {
+        handlePreviousEpisode();
+        e.preventDefault();
+      }
+    }
+
+    // Alt + 右箭头 = 下一集
+    if (e.altKey && e.key === 'ArrowRight') {
+      const d = detailRef.current;
+      const idx = currentEpisodeIndexRef.current;
+      if (d && idx < d.episodes.length - 1) {
+        handleNextEpisode();
+        e.preventDefault();
+      }
+    }
+
+    // 左箭头 = 快退
+    if (!e.altKey && e.key === 'ArrowLeft') {
+      if (artPlayerRef.current && artPlayerRef.current.currentTime > 5) {
+        artPlayerRef.current.currentTime -= 10;
+        e.preventDefault();
+      }
+    }
+
+    // 右箭头 = 快进
+    if (!e.altKey && e.key === 'ArrowRight') {
+      if (
+        artPlayerRef.current &&
+        artPlayerRef.current.currentTime < artPlayerRef.current.duration - 5
+      ) {
+        artPlayerRef.current.currentTime += 10;
+        e.preventDefault();
+      }
+    }
+
+    // 上箭头 = 音量+
+    if (e.key === 'ArrowUp') {
+      if (artPlayerRef.current && artPlayerRef.current.volume < 1) {
+        artPlayerRef.current.volume =
+          Math.round((artPlayerRef.current.volume + 0.1) * 10) / 10;
+        artPlayerRef.current.notice.show = `音量: ${Math.round(
+          artPlayerRef.current.volume * 100
+        )}`;
+        e.preventDefault();
+      }
+    }
+
+    // 下箭头 = 音量-
+    if (e.key === 'ArrowDown') {
+      if (artPlayerRef.current && artPlayerRef.current.volume > 0) {
+        artPlayerRef.current.volume =
+          Math.round((artPlayerRef.current.volume - 0.1) * 10) / 10;
+        artPlayerRef.current.notice.show = `音量: ${Math.round(
+          artPlayerRef.current.volume * 100
+        )}`;
+        e.preventDefault();
+      }
+    }
+
+    // 空格 = 播放/暂停
+    if (e.key === ' ') {
+      if (artPlayerRef.current) {
+        artPlayerRef.current.toggle();
+        e.preventDefault();
+      }
+    }
+
+    // f 键 = 切换全屏
+    if (e.key === 'f' || e.key === 'F') {
+      if (artPlayerRef.current) {
+        if (isTvModeRef.current) {
+          artPlayerRef.current.fullscreenWeb =
+            !artPlayerRef.current.fullscreenWeb;
+        } else {
+          artPlayerRef.current.fullscreen = !artPlayerRef.current.fullscreen;
+        }
+        e.preventDefault();
+      }
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // 播放记录相关
+  // ---------------------------------------------------------------------------
+  const getRuntimeStorageType = () => {
+    if (typeof window !== 'undefined') {
+      return (window as any).RUNTIME_CONFIG?.STORAGE_TYPE || null;
+    }
+
+    return process.env.NEXT_PUBLIC_STORAGE_TYPE || null;
+  };
+
+  // 保存播放进度
+  const saveCurrentPlayProgress = async (
+    reason: PlayRecordSaveReason = 'heartbeat',
+    options?: {
+      keepalive?: boolean;
+      episodeIndex?: number;
+      completed?: boolean;
+      playTime?: number;
+      totalTime?: number;
+    }
+  ) => {
+    if (
+      !artPlayerRef.current ||
+      !currentSourceRef.current ||
+      !currentIdRef.current ||
+      !videoTitleRef.current ||
+      !detailRef.current?.source_name
+    ) {
+      return;
+    }
+
+    const player = artPlayerRef.current;
+    const episodeIndex =
+      options?.episodeIndex ?? currentEpisodeIndexRef.current;
+    const mediaEpoch = progressMediaEpochRef.current;
+    const mediaMatchesEpisode =
+      mediaEpoch.ready && mediaEpoch.episodeIndex === episodeIndex;
+    const hasSnappedProgress =
+      options?.playTime != null && options?.totalTime != null;
+    // Episode change snaps the leaving episode before the element switches.
+    // Until the new episode reaches canplay, heartbeat and pause must not read
+    // the element — its currentTime still belongs to the previous episode.
+    if (!mediaMatchesEpisode && !hasSnappedProgress) {
+      return;
+    }
+    const duration = Math.floor(
+      hasSnappedProgress ? options.totalTime ?? 0 : player.duration ?? 0
+    );
+    const livePlayTime = hasSnappedProgress
+      ? options.playTime ?? 0
+      : player.currentTime ?? 0;
+    const rememberedSnapshot = lastSavedSnapshotRef.current;
+    const rawPlayTime = resolvePlayTimeForWatchProgressSave({
+      livePlayTime,
+      rememberedPlayhead: Math.max(
+        getRememberedPlayheadSeconds(),
+        rememberedSnapshot?.episodeIndex === episodeIndex
+          ? rememberedSnapshot.playTime
+          : 0
+      ),
+      rememberedEpisodeIndex: rememberedSnapshot?.episodeIndex,
+      episodeIndex,
+      userRewound: userRewoundRef.current,
+    });
+    const sealed =
+      reason === 'episode-ended' || options?.completed
+        ? planEpisodeChangeSave({
+            previousEpisodeIndex: episodeIndex,
+            nextEpisodeIndex: episodeIndex + 1,
+            playTime: rawPlayTime,
+            totalTime: duration,
+            reason: 'episode-ended',
+          })
+        : null;
+    const currentTime = sealed?.completed
+      ? Math.floor(sealed.playTime)
+      : rawPlayTime;
+
+    // 如果播放时间太短或者视频时长无效，不保存（完成态除外）
+    if (!sealed?.completed && (currentTime < 1 || !duration)) {
+      return;
+    }
+
+    const contentKey = getPlaybackContentKey();
+    const writePlan = planWatchProgressWrite({
+      contentKey,
+      episodeIndex,
+      route: {
+        source: currentSourceRef.current,
+        id: currentIdRef.current,
+      },
+      authorityMode: getWatchProgressAuthorityMode(),
+      dualWrite: isWatchProgressDualWriteEnabled(),
+    });
+
+    const saveTime = Date.now();
+    const snapshot = {
+      key: writePlan.primaryKey,
+      episodeIndex,
+      playTime: currentTime,
+      totalTime: duration,
+      savedAt: saveTime,
+    } satisfies PlayRecordSaveSnapshot;
+
+    if (
+      !shouldSavePlayRecord(
+        lastSavedSnapshotRef.current,
+        snapshot,
+        reason,
+        userRewoundRef.current
+      )
+    ) {
+      return;
+    }
+
+    const record = {
+      title: videoTitleRef.current,
+      source_name: detailRef.current?.source_name || '',
+      year: detailRef.current?.year || videoYearRef.current || '',
+      cover: detailRef.current?.poster || '',
+      index: episodeIndex + 1, // 转换为1基索引
+      total_episodes: detailRef.current?.episodes.length || 1,
+      play_time: currentTime,
+      total_time: duration || currentTime,
+      save_time: saveTime,
+      search_title: searchTitle,
+      route_source: currentSourceRef.current,
+      route_id: currentIdRef.current,
+    };
+
+    const requestId = ++progressSaveRequestIdRef.current;
+    const playbackSessionId = hlsRecoveryStateRef.current.playbackSessionId;
+    const source = currentSourceRef.current;
+    const id = currentIdRef.current;
+    const playbackUrl = videoUrlRef.current;
+    const rewindGeneration = userRewoundRef.current
+      ? userRewoundGenerationRef.current
+      : 0;
+    try {
+      await savePlayRecordKeys(
+        [writePlan.primaryKey, ...writePlan.dualWriteKeys],
+        record,
+        {
+          ...options,
+          userRewound: rewindGeneration > 0,
+        }
+      );
+
+      // Leaving-episode records still persist, but their completion must not
+      // publish into another media epoch/session. Request order, not progress
+      // or completion time, selects the newest successfully applied snapshot.
+      if (
+        artPlayerRef.current !== player ||
+        progressMediaEpochRef.current !== mediaEpoch ||
+        !mediaMatchesEpisode ||
+        currentEpisodeIndexRef.current !== episodeIndex ||
+        hlsRecoveryStateRef.current.playbackSessionId !== playbackSessionId ||
+        currentSourceRef.current !== source ||
+        currentIdRef.current !== id ||
+        videoUrlRef.current !== playbackUrl ||
+        getPlaybackContentKey() !== contentKey ||
+        requestId < appliedProgressSaveRequestIdRef.current
+      ) {
+        return;
+      }
+      appliedProgressSaveRequestIdRef.current = requestId;
+      lastSaveTimeRef.current = saveTime;
+      lastSavedSnapshotRef.current = snapshot;
+      // A rewind only authorizes the save that records it. A save that started
+      // before this rewind must not clear the flag when it returns.
+      if (
+        rewindGeneration > 0 &&
+        userRewoundGenerationRef.current === rewindGeneration
+      ) {
+        userRewoundRef.current = false;
+      }
+    } catch (err) {
+      console.error('保存播放进度失败:', err);
+    }
+  };
+
+  const executeSaveProgressEffects = async (
+    effects: PlaybackSessionEffect[],
+    options?: {
+      keepalive?: boolean;
+      playTime?: number;
+      totalTime?: number;
+    }
+  ) => {
+    for (const effect of effects) {
+      if (effect.type !== 'saveProgress') {
+        continue;
+      }
+      await saveCurrentPlayProgress(effect.reason, {
+        keepalive: options?.keepalive,
+        episodeIndex: effect.episodeIndex,
+        completed: effect.completed,
+        playTime: options?.playTime,
+        totalTime: options?.totalTime,
+      });
+    }
+  };
+
+  const requestSaveCurrentPlayProgress = async (
+    reason: PlayRecordSaveReason = 'heartbeat',
+    options?: {
+      keepalive?: boolean;
+    }
+  ) => {
+    const result = dispatchPlaybackSessionEvent({
+      type: 'progressSave.requested',
+      reason,
+    });
+    await executeSaveProgressEffects(result.effects, options);
+  };
+
+  const requestSaveCurrentPlayProgressRef = useRef(
+    requestSaveCurrentPlayProgress
+  );
+  useEffect(() => {
+    requestSaveCurrentPlayProgressRef.current = requestSaveCurrentPlayProgress;
+  });
+
+  usePlayProgressPersistOnUnload(requestSaveCurrentPlayProgressRef);
+
+  // 清理定时器
+  useEffect(() => {
+    return () => {
+      if (saveIntervalRef.current) {
+        clearInterval(saveIntervalRef.current);
+      }
+      clearSourceChangeTimeoutTimer();
+      clearEndedAutoAdvanceTimer();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      !videoUrl ||
+      loading ||
+      currentEpisodeIndex === null ||
+      !artRef.current
+    ) {
+      return;
+    }
+
+    // 确保选集索引有效
+    if (
+      !detail ||
+      !detail.episodes ||
+      currentEpisodeIndex >= detail.episodes.length ||
+      currentEpisodeIndex < 0
+    ) {
+      setPlaybackError(`选集索引无效，当前共 ${totalEpisodes} 集`);
+      return;
+    }
+
+    if (!videoUrl) {
+      setPlaybackError('视频地址无效');
+      return;
+    }
+    console.log(videoUrl);
+
+    let cancelled = false;
+    const setupSessionId = hlsRecoveryStateRef.current.playbackSessionId;
+    const setupVideoUrl = videoUrl;
+
+    const setupPlayer = async () => {
+      try {
+        const artplayerModule = await import('artplayer');
+        const Artplayer = artplayerModule.default as any;
+
+        const startupAllowed = await waitForStartupWork();
+        if (
+          cancelled ||
+          !startupAllowed ||
+          hlsRecoveryStateRef.current.playbackSessionId !== setupSessionId ||
+          videoUrlRef.current !== setupVideoUrl
+        ) {
+          return;
+        }
+
+        const playbackPolicy = playbackPolicyRef.current;
+
+        // 播放器统一使用 hls.js，实例存在且仍挂在当前宿主上时直接切换地址。
+        // loading 门闸会卸掉宿主 DOM，此时 artPlayerRef 可能是 stale，必须重建。
+        if (
+          artPlayerRef.current &&
+          isArtPlayerBoundToContainer(artPlayerRef.current, artRef.current)
+        ) {
+          // ArtPlayer's switch pauses first; that pause is ours, not the user's.
+          systemPausePendingRef.current = shouldArmSystemPauseForUrlSwitch({
+            videoPaused: (
+              artPlayerRef.current.video as HTMLVideoElement | undefined
+            )?.paused,
+            currentUrl: artPlayerRef.current.url,
+            nextUrl: videoUrl,
+          });
+          artPlayerRef.current.switch = videoUrl;
+          artPlayerRef.current.title = `${videoTitle} - 第${
+            currentEpisodeIndex + 1
+          }集`;
+          artPlayerRef.current.poster = videoCover;
+          if (artPlayerRef.current?.video) {
+            applyVideoElementPolicy(
+              artPlayerRef.current.video as HTMLVideoElement
+            );
+          }
+          return;
+        }
+        if (artPlayerRef.current) {
+          clearTvPlayerControlBindings();
+          artPlayerRef.current = null;
+        }
+
+        // 首次创建播放器实例。
+        disposeCurrentPlayer();
+
+        const CustomHlsJsLoader = createCustomHlsJsLoader(Hls);
+
+        // 创建新的播放器实例
+        Artplayer.PLAYBACK_RATE = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+        Artplayer.USE_RAF = true;
+
+        const finalizeSourceChangeMediaReady = (
+          trigger: 'canplay' | 'playing' | 'manifest'
+        ): boolean => {
+          if (episodeMetadataPendingRef.current || !canApplyStartupResult())
+            return false;
+          const player = artPlayerRef.current;
+          if (!player) {
+            return false;
+          }
+
+          const sourceChangeAttempt = sourceChangeMediaAttemptRef.current;
+          if (sourceChangeAttempt) {
+            if (sourceChangeAttempt.mediaFinalized) {
+              return false;
+            }
+            const belongsToCurrentAttempt =
+              sourceChangeAttempt.attemptId ===
+                sourceChangeAttemptIdRef.current &&
+              sourceChangeAttempt.sourceKey === getCurrentSourceKey();
+            if (trigger !== 'manifest' && belongsToCurrentAttempt) {
+              sourceChangeAttempt.mediaReady = true;
+              sourceChangeAttempt.mediaReadyHls =
+                ((player.video as HTMLVideoElement | undefined)?.hls as
+                  | Hls
+                  | undefined) || null;
+            }
+            const requiresHlsManifest = Boolean(
+              sourceChangeAttempt.hls || sourceChangeAttempt.mediaReadyHls
+            );
+            const hlsMediaReady =
+              !requiresHlsManifest ||
+              (sourceChangeAttempt.manifestReady &&
+                sourceChangeAttempt.hls != null &&
+                sourceChangeAttempt.mediaReadyHls === sourceChangeAttempt.hls &&
+                sourceChangeAttempt.hls ===
+                  (player.video as HTMLVideoElement | undefined)?.hls);
+            if (
+              !belongsToCurrentAttempt ||
+              !sourceChangeAttempt.mediaReady ||
+              !hlsMediaReady
+            ) {
+              if (trigger !== 'manifest') {
+                emitPlaybackDebugLog(
+                  'switch-source-canplay-ignored-stale',
+                  '已忽略不属于当前换源尝试的 canplay',
+                  {
+                    attemptId: sourceChangeAttempt.attemptId,
+                    currentAttemptId: sourceChangeAttemptIdRef.current,
+                    sourceKey: sourceChangeAttempt.sourceKey,
+                    currentSourceKey: getCurrentSourceKey(),
+                    expectedPlaybackUrl:
+                      sourceChangeAttempt.expectedPlaybackUrl,
+                    manifestReady: sourceChangeAttempt.manifestReady,
+                    mediaReady: sourceChangeAttempt.mediaReady,
+                    trigger,
+                  }
+                );
+              }
+              return false;
+            }
+            sourceChangeAttempt.mediaFinalized = true;
+          }
+
+          clearWaitingRecoveryTimer();
+          clearSourceChangeTimeoutTimer();
+          dispatchPlaybackSessionEvent({
+            type: 'sourceChange.completed',
+            attemptId:
+              sourceChangeAttempt?.attemptId ??
+              sourceChangeAttemptIdRef.current,
+            sourceKey: sourceChangeAttempt?.sourceKey ?? getCurrentSourceKey(),
+            nowMs: Date.now(),
+            automatic: sourceChangeAttempt?.automatic ?? false,
+          });
+          sourceChangeMediaAttemptRef.current = null;
+          sourceSwitchAutomaticRef.current = false;
+          scheduleProgressiveSourceProbe();
+          emitPlaybackDebugLog(
+            'video-canplay',
+            trigger === 'manifest'
+              ? '目标源清单就绪，进入可播放恢复'
+              : '视频进入可播放状态',
+            {
+              duration: player.duration || 0,
+              trigger,
+            },
+            {
+              playbackUrl: player.video?.currentSrc || videoUrlRef.current,
+            }
+          );
+
+          let clearQueuedResume = true;
+          if (
+            resumeTimeRef.current &&
+            resumeTimeRef.current > 0 &&
+            shouldApplyQueuedResumeForEpisode({
+              queuedEpisodeIndex: resumeEpisodeIndexRef.current,
+              currentEpisodeIndex: currentEpisodeIndexRef.current,
+            })
+          ) {
+            try {
+              const duration = player.duration || 0;
+              const videoReadyState = (
+                player.video as HTMLVideoElement | undefined
+              )?.readyState;
+              if (
+                shouldDeferQueuedResumeUntilDurationReady({
+                  resumeTime: resumeTimeRef.current,
+                  duration,
+                  readyState: videoReadyState,
+                })
+              ) {
+                clearQueuedResume = false;
+                emitPlaybackDebugLog(
+                  'switch-source-resume-deferred-duration',
+                  '目标源尚未可 seek，推迟应用恢复进度',
+                  {
+                    resumeTime: resumeTimeRef.current,
+                    duration,
+                    readyState:
+                      typeof videoReadyState === 'number'
+                        ? videoReadyState
+                        : null,
+                    sourceKey: getCurrentSourceKey(),
+                    trigger,
+                  },
+                  {
+                    playbackUrl:
+                      player.video?.currentSrc || videoUrlRef.current,
+                  }
+                );
+              } else {
+                const livePlayhead = Number(
+                  (
+                    player.currentTime ||
+                    currentPlayTimeRef.current ||
+                    0
+                  ).toFixed(2)
+                );
+                const adapted = adaptWatchProgressPlayhead({
+                  playTime: resumeTimeRef.current,
+                  sourceTotalTime: sourceDurationBeforeSwitchRef.current,
+                  targetTotalTime: duration,
+                });
+                const target = clampSourceSwitchResumeTime({
+                  resumeTime: adapted,
+                  duration,
+                });
+                if (
+                  !shouldApplyQueuedResumeTime({
+                    queuedResumeTime: target,
+                    currentPlayTime: livePlayhead,
+                  })
+                ) {
+                  emitPlaybackDebugLog(
+                    'switch-source-resume-skipped-stale',
+                    '已跳过会回拉进度的过期恢复点',
+                    {
+                      queuedResumeTime: target,
+                      originalResumeTime: resumeTimeRef.current,
+                      livePlayhead,
+                      duration,
+                      sourceKey: getCurrentSourceKey(),
+                      trigger,
+                    },
+                    {
+                      playbackUrl:
+                        player.video?.currentSrc || videoUrlRef.current,
+                    }
+                  );
+                } else {
+                  systemSeekInFlightRef.current = true;
+                  player.currentTime = target;
+                  console.log('成功恢复播放进度到:', resumeTimeRef.current);
+                  emitPlaybackDebugLog(
+                    'switch-source-resume-applied',
+                    '已在新播放源应用恢复进度',
+                    {
+                      resumeTime: target,
+                      originalResumeTime: resumeTimeRef.current,
+                      duration,
+                      sourceKey: getCurrentSourceKey(),
+                      trigger,
+                    },
+                    {
+                      playbackUrl:
+                        player.video?.currentSrc || videoUrlRef.current,
+                    }
+                  );
+                }
+              }
+            } catch (err) {
+              console.warn('恢复播放进度失败:', err);
+            }
+          }
+          if (clearQueuedResume) {
+            resumeTimeRef.current = null;
+            resumeEpisodeIndexRef.current = null;
+            sourceDurationBeforeSwitchRef.current = null;
+            if (
+              isPlaybackRecoverySessionAuthorityEnabled() &&
+              (playbackSessionStateRef.current.recoveryInFlight === 'resume' ||
+                playbackSessionStateRef.current.recoveryResumeTime != null)
+            ) {
+              dispatchPlaybackSessionEvent({
+                type: 'recovery.effectSettled',
+                kind: 'resume',
+                nowMs: Date.now(),
+              });
+            }
+          }
+
+          setTimeout(() => {
+            if (Math.abs(player.volume - lastVolumeRef.current) > 0.01) {
+              player.volume = lastVolumeRef.current;
+            }
+            player.notice.show = '';
+          }, 0);
+
+          dispatchVideoPlaybackUi({ type: 'loading.end' });
+          setSourceSwitchProgress(null);
+          setInPlayerFailure((failure) => (failure?.deferred ? failure : null));
+
+          const shouldAutoPlayAfterSourceSwitch =
+            sourceSwitchAutoPlayPendingRef.current;
+          sourceSwitchAutoPlayPendingRef.current = false;
+          const canplayVideo = player.video as HTMLVideoElement | undefined;
+          if (
+            shouldAutoPlayAfterSourceSwitch &&
+            isStartupWorkAllowed(playbackSessionStateRef.current) &&
+            playbackSessionStateRef.current.playbackIntent !== 'user-paused'
+          ) {
+            void canplayVideo?.play().catch((error: unknown) => {
+              if (
+                error instanceof DOMException &&
+                error.name === 'NotAllowedError'
+              ) {
+                playbackQualityRef.current.autoplayBlocked();
+                dispatchPlaybackSessionEvent({
+                  type: 'startup.activity',
+                  nowMs: performance.now(),
+                  autoplayBlocked: true,
+                });
+              }
+            });
+          }
+
+          // Keep resume-sync pending while duration is unknown so we do not
+          // persist a collapsed 0 playhead (prod 4619b870).
+          if (sourceSwitchSavePendingRef.current && clearQueuedResume) {
+            sourceSwitchSavePendingRef.current = false;
+            setTimeout(() => {
+              void requestSaveCurrentPlayProgress('resume-sync');
+            }, 0);
+          }
+
+          if (!startupFeedbackSentRef.current) {
+            startupFeedbackSentRef.current = true;
+            const currentVideoInfo = precomputedVideoInfoRef.current.get(
+              getCurrentSourceKey()
+            );
+            const startedAt = playbackStartupStartedAtRef.current;
+            const startupTimeMs =
+              startedAt && startedAt > 0 ? Date.now() - startedAt : undefined;
+            rememberCurrentSourcePlaybackQuality({
+              mode: 'direct',
+              startupTimeMs,
+              browserSpeedLabel:
+                currentVideoInfo &&
+                !currentVideoInfo.hasError &&
+                currentVideoInfo.loadSpeed !== '未知'
+                  ? currentVideoInfo.loadSpeed
+                  : undefined,
+              confidence: 'high',
+            });
+            void reportPlaybackFeedback({
+              sourceKey: getCurrentSourceKey(),
+              platform: getPlaybackProbePlatform(),
+              playbackDomain: getCurrentPlaybackDomain(),
+              title: videoTitleRef.current,
+              playbackMode: playbackModeRef.current,
+              startupSuccess: true,
+              startupTimeMs,
+              switchedToProxy: playbackModeRef.current === 'proxy',
+              browserQuality:
+                currentVideoInfo &&
+                !currentVideoInfo.hasError &&
+                currentVideoInfo.quality !== '未知'
+                  ? currentVideoInfo.quality
+                  : undefined,
+              browserPingMs:
+                currentVideoInfo && currentVideoInfo.pingTime > 0
+                  ? currentVideoInfo.pingTime
+                  : undefined,
+              browserSpeedLabel:
+                currentVideoInfo &&
+                !currentVideoInfo.hasError &&
+                currentVideoInfo.loadSpeed !== '未知'
+                  ? currentVideoInfo.loadSpeed
+                  : undefined,
+            });
+          }
+          // Repeated canplay/playing notifications do not start a new media
+          // epoch. Keep its identity stable for saves already in flight.
+          const progressEpoch = progressMediaEpochRef.current;
+          if (
+            !progressEpoch.ready ||
+            progressEpoch.episodeIndex !== currentEpisodeIndexRef.current
+          ) {
+            progressMediaEpochRef.current = {
+              episodeIndex: currentEpisodeIndexRef.current,
+              ready: true,
+            };
+          }
+          if (episodeHistoryPendingRef.current)
+            void adoptFurtherServerPlayhead();
+          return true;
+        };
+
+        artPlayerRef.current = new Artplayer({
+          container: artRef.current,
+          url: videoUrl,
+          poster: videoCover,
+          volume: 0.7,
+          isLive: false,
+          muted: false,
+          autoplay: true,
+          pip: true,
+          autoSize: false,
+          autoMini: false,
+          screenshot: false,
+          setting: true,
+          loop: false,
+          flip: false,
+          playbackRate: true,
+          aspectRatio: false,
+          fullscreen: true,
+          fullscreenWeb: true,
+          subtitleOffset: false,
+          miniProgressBar: false,
+          mutex: true,
+          playsInline: true,
+          autoPlayback: false,
+          airplay: !playbackPolicy?.disableRemotePlayback,
+          theme: 'rgb(var(--ui-success))',
+          lang: 'zh-cn',
+          hotkey: false,
+          fastForward: true,
+          autoOrientation: true,
+          lock: true,
+          moreVideoAttr: {
+            crossOrigin: 'anonymous',
+            ...(playbackPolicy?.disableRemotePlayback
+              ? { disableRemotePlayback: true }
+              : {}),
+          },
+          // HLS 支持配置
+          customType: {
+            m3u8: function (
+              video: HTMLVideoElement,
+              url: string,
+              art: { option: { url: string } }
+            ) {
+              if (!canApplyStartupResult() || url !== videoUrlRef.current)
+                return;
+              // MMS uses <source>, so ArtPlayer's video.src comparison misses URL changes.
+              art.option.url = url;
+              if (video.hls) {
+                video.hls.destroy();
+              }
+              const hls = new Hls({
+                debug: false, // 关闭日志
+                enableWorker: true, // WebWorker 解码，降低主线程压力
+                lowLatencyMode: false, // 点播场景优先稳定性，避免低缓冲导致频繁卡顿
+                manifestLoadingTimeOut: 8000,
+                manifestLoadingMaxRetry: 0,
+                levelLoadingTimeOut: 8000,
+                levelLoadingMaxRetry: 0,
+                fragLoadingTimeOut: 12000,
+                fragLoadingMaxRetry: 1,
+
+                /* 缓冲/内存相关 */
+                maxBufferLength: 60, // 增大前向缓冲，提升波动网络下的连续播放稳定性
+                backBufferLength: 90, // 适度保留已播放缓冲，降低 seek/恢复时的二次卡顿
+                maxBufferSize: 90 * 1000 * 1000, // 约 90MB，换取更稳的点播缓冲空间
+
+                /* 自定义loader */
+                loader: CustomHlsJsLoader as any,
+              });
+
+              applyVideoElementPolicy(video);
+              video.hls = hls;
+              qualityFrameCleanupRef.current?.();
+              const qualityAttemptId = sourceChangeAttemptIdRef.current;
+              const qualitySessionId =
+                playbackAttemptReporterRef.current.getSessionId();
+              if (playbackQualityRef.current.isPending()) {
+                qualityFrameCleanupRef.current = observePlaybackFirstFrame(
+                  video,
+                  {
+                    isCurrent: () =>
+                      canApplyStartupResult() &&
+                      video.hls === hls &&
+                      sourceChangeAttemptIdRef.current === qualityAttemptId &&
+                      playbackAttemptReporterRef.current.getSessionId() ===
+                        qualitySessionId,
+                    isReady: () =>
+                      progressMediaEpochRef.current.ready &&
+                      progressMediaEpochRef.current.episodeIndex ===
+                        currentEpisodeIndexRef.current &&
+                      sourceChangeMediaAttemptRef.current === null &&
+                      resumeTimeRef.current == null,
+                    onFrame: (evidence) => {
+                      dispatchPlaybackSessionEvent({
+                        type: 'startup.frame',
+                        nowMs: performance.now(),
+                        attemptId: qualityAttemptId,
+                      });
+                      if (
+                        playbackSessionStateRef.current.startup?.status ===
+                        'succeeded'
+                      )
+                        playbackQualityRef.current.frame(
+                          qualityAttemptId,
+                          evidence
+                        );
+                    },
+                    onPaused: (paused) => {
+                      playbackQualityRef.current.setPaused(paused);
+                      dispatchPlaybackSessionEvent({
+                        type: 'startup.activity',
+                        nowMs: performance.now(),
+                        paused,
+                        ...(!paused ? { autoplayBlocked: false } : {}),
+                      });
+                    },
+                  }
+                );
+              }
+              hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                if (!canApplyStartupResult() || video.hls !== hls) return;
+                const sourceChangeAttempt = sourceChangeMediaAttemptRef.current;
+                const expectedUrl = sourceChangeAttempt?.expectedPlaybackUrl;
+                const urlMatches =
+                  !expectedUrl ||
+                  expectedUrl === url ||
+                  expectedUrl === videoUrlRef.current;
+                if (
+                  sourceChangeAttempt &&
+                  sourceChangeAttempt.attemptId ===
+                    sourceChangeAttemptIdRef.current &&
+                  sourceChangeAttempt.sourceKey === getCurrentSourceKey() &&
+                  urlMatches &&
+                  video.hls === hls
+                ) {
+                  sourceChangeAttempt.manifestReady = true;
+                  sourceChangeAttempt.hls = hls;
+                  if (!sourceChangeAttempt.expectedPlaybackUrl) {
+                    sourceChangeAttempt.expectedPlaybackUrl = url;
+                  }
+                  // A matching early canplay may already be latched. Finalize on
+                  // a microtask so the initial ArtPlayer assignment can finish.
+                  queueMicrotask(() => {
+                    if (finalizeSourceChangeMediaReady('manifest')) {
+                      playbackPreparation.markFrameReady();
+                    }
+                  });
+                }
+              });
+              hls.loadSource(url);
+              hls.attachMedia(video);
+              const hlsSessionId =
+                hlsRecoveryStateRef.current.playbackSessionId;
+              const hlsPlaybackUrl = url;
+              const hlsVideo = video;
+              const executeRecoveryPlan = (
+                reason: string,
+                action: HlsRecoveryAction
+              ) => {
+                switch (action) {
+                  case 'nudge-playback': {
+                    console.warn(`${reason}，尝试微调播放位置`);
+                    const nudged = tryNudgePlayback(video);
+                    if (!nudged) {
+                      hls.startLoad(
+                        resolveHlsRestartLoadPosition({
+                          liveCurrentTime: video.currentTime,
+                          rememberedPlayhead: getRememberedPlayheadSeconds(),
+                        })
+                      );
+                    }
+                    void video.play().catch(() => undefined);
+                    return true;
+                  }
+                  case 'restart-load':
+                    console.warn(`${reason}，尝试重新拉取分片`);
+                    hlsRecoveryStateRef.current.networkRecoveryAttempts += 1;
+                    hls.startLoad(
+                      resolveHlsRestartLoadPosition({
+                        liveCurrentTime: video.currentTime,
+                        rememberedPlayhead: getRememberedPlayheadSeconds(),
+                      })
+                    );
+                    void video.play().catch(() => undefined);
+                    return true;
+                  case 'recover-media':
+                    console.warn(`${reason}，尝试恢复媒体解码器`);
+                    hlsRecoveryStateRef.current.mediaRecoveryAttempts += 1;
+                    hls.recoverMediaError();
+                    void video.play().catch(() => undefined);
+                    return true;
+                  case 'switch-source':
+                    void trySwitchToNextAvailableSource(reason);
+                    return true;
+                  case 'destroy':
+                    console.error(reason);
+                    hls.destroy();
+                    setPlaybackError(
+                      '当前播放源不可恢复，请稍后重试或手动换源',
+                      'source-unavailable'
+                    );
+                    return true;
+                  default:
+                    return false;
+                }
+              };
+
+              const triggerRecovery = (
+                reason: string,
+                errorType?: string,
+                errorDetails?: string,
+                fatal = false
+              ) => {
+                const now = Date.now();
+                const state = hlsRecoveryStateRef.current;
+                const legacyIsUserPaused =
+                  state.userPausedAt > 0 && video.paused;
+                if (
+                  (!fatal || !isPlaybackRecoverySessionAuthorityEnabled()) &&
+                  !isSessionAutomaticEffectAllowed(
+                    'same-source-recovery',
+                    now,
+                    legacyIsUserPaused
+                  )
+                ) {
+                  emitPlaybackDebugLog(
+                    'hls-recovery-ignored',
+                    '已忽略 HLS.js 自动恢复',
+                    {
+                      action: 'ignore',
+                      planReason: 'intent-gate',
+                      intentAuthority: getPlaybackIntentAuthorityMode(),
+                      playbackIntent:
+                        playbackSessionStateRef.current.playbackIntent,
+                      errorType,
+                      errorDetails,
+                      fatal,
+                      currentTime: Number((video.currentTime || 0).toFixed(2)),
+                      paused: video.paused,
+                      seeking: video.seeking,
+                      playbackSessionId: state.playbackSessionId,
+                    },
+                    {
+                      playbackUrl: video.currentSrc || videoUrlRef.current,
+                    }
+                  );
+                  return;
+                }
+
+                const useLegacyGuard =
+                  getPlaybackIntentAuthorityMode() === 'legacy';
+                const guard = shouldTriggerHlsWaitingRecovery({
+                  timerSessionId: hlsSessionId,
+                  currentSessionId: state.playbackSessionId,
+                  timerPlaybackUrl: hlsPlaybackUrl,
+                  currentPlaybackUrl: getHlsRecoveryGuardPlaybackUrl({
+                    videoCurrentSrc: video.currentSrc,
+                    playbackUrl: videoUrlRef.current,
+                    fallbackUrl: url,
+                  }),
+                  isSameVideoElement: artPlayerRef.current?.video === hlsVideo,
+                  isEnded: video.ended,
+                  isUserPaused: useLegacyGuard ? legacyIsUserPaused : false,
+                  isSeeking: useLegacyGuard
+                    ? state.isSeeking || video.seeking
+                    : video.seeking && !fatal,
+                  nowMs: now,
+                  manualInteractionUntilMs: useLegacyGuard
+                    ? state.manualInteractionUntil
+                    : 0,
+                  seekBufferGraceUntilMs: useLegacyGuard
+                    ? state.seekBufferGraceUntil
+                    : 0,
+                });
+                if (!guard.shouldTrigger) {
+                  emitPlaybackDebugLog(
+                    'hls-recovery-ignored',
+                    '已忽略 HLS.js 自动恢复',
+                    {
+                      action: 'ignore',
+                      planReason: guard.reason,
+                      errorType,
+                      errorDetails,
+                      fatal,
+                      currentTime: Number((video.currentTime || 0).toFixed(2)),
+                      paused: video.paused,
+                      seeking: video.seeking,
+                      playbackSessionId: state.playbackSessionId,
+                      manualInteractionUntil: state.manualInteractionUntil,
+                      seekBufferGraceUntil: state.seekBufferGraceUntil,
+                    },
+                    {
+                      playbackUrl: video.currentSrc || videoUrlRef.current,
+                    }
+                  );
+                  return;
+                }
+
+                const isStallDetail =
+                  errorDetails === 'bufferStalledError' ||
+                  errorDetails === 'bufferNudgeOnStall' ||
+                  errorDetails === 'waitingTimeout';
+
+                if (isStallDetail) {
+                  if (
+                    state.stallWindowStartedAt <= 0 ||
+                    now - state.stallWindowStartedAt > 30000
+                  ) {
+                    state.stallWindowStartedAt = now;
+                    state.stallWindowCount = 0;
+                  }
+                  state.stallCount += 1;
+                  state.stallWindowCount += 1;
+                } else if (
+                  state.lastErrorAt > 0 &&
+                  now - state.lastErrorAt > 20000
+                ) {
+                  state.networkRecoveryAttempts = 0;
+                  state.mediaRecoveryAttempts = 0;
+                }
+                state.lastErrorAt = now;
+
+                // Session recovery authority: HLS feeds evidence only; no private R ladder.
+                if (isPlaybackRecoverySessionAuthorityEnabled()) {
+                  syncPlaybackSessionSources();
+                  const sessionResult = dispatchPlaybackSessionEvent({
+                    type: 'recovery.runtimeEvidence',
+                    nowMs: now,
+                    snapshot: getCurrentVideoSnapshot(),
+                    evidence: {
+                      platform: getPlaybackRuntimePlatform(),
+                      stallCandidate: true,
+                      hardFailure: fatal,
+                      hls: {
+                        stallCount: state.stallCount,
+                        stallWindowCount: state.stallWindowCount,
+                        fatal,
+                        errorType: errorType || null,
+                      },
+                    },
+                  });
+
+                  const switchEffect = sessionResult.effects.find(
+                    (
+                      effect
+                    ): effect is Extract<
+                      PlaybackSessionEffect,
+                      { type: 'switchSource' }
+                    > => effect.type === 'switchSource'
+                  );
+                  if (switchEffect) {
+                    state.lastRecoveryAction = 'switch-source';
+                    state.lastRecoveryActionAt = now;
+                    void runAutoRecoverySourceSwitch(
+                      switchEffect,
+                      reason || 'HLS.js 恢复切源'
+                    );
+                    return;
+                  }
+
+                  if (
+                    sessionResult.effects.some(
+                      (effect) =>
+                        effect.type === 'sameSourceRecover' ||
+                        effect.type === 'applyRecoveryResume'
+                    )
+                  ) {
+                    state.lastRecoveryActionAt = now;
+                  }
+                  return;
+                }
+
+                const plan = getHlsRecoveryPlan({
+                  fatal,
+                  errorType,
+                  errorDetails,
+                  playbackMode: playbackModeRef.current,
+                  stallCount: state.stallCount,
+                  stallWindowCount: state.stallWindowCount,
+                  networkRecoveryAttempts: state.networkRecoveryAttempts,
+                  mediaRecoveryAttempts: state.mediaRecoveryAttempts,
+                  hasAlternativeSource: Boolean(getNextRecoverySource()),
+                  hasStartedPlayback:
+                    state.lastHealthyProgressAt > 0 ||
+                    state.lastPlaybackTime > 1 ||
+                    video.currentTime > 1,
+                  currentTimeSeconds: video.currentTime || 0,
+                  readyState: video.readyState,
+                });
+
+                if (plan.action === 'ignore') {
+                  return;
+                }
+
+                const minRecoveryIntervalMs =
+                  plan.action === 'nudge-playback'
+                    ? 1500
+                    : plan.action === 'restart-load' ||
+                      plan.action === 'recover-media'
+                    ? 5000
+                    : 0;
+                if (
+                  minRecoveryIntervalMs > 0 &&
+                  state.lastRecoveryAction === plan.action &&
+                  state.lastRecoveryActionAt > 0 &&
+                  now - state.lastRecoveryActionAt < minRecoveryIntervalMs
+                ) {
+                  return;
+                }
+
+                const bufferedRanges = Array.from(
+                  { length: video.buffered.length },
+                  (_, index) => ({
+                    start: Number(video.buffered.start(index).toFixed(2)),
+                    end: Number(video.buffered.end(index).toFixed(2)),
+                  })
+                );
+
+                emitPlaybackDebugLog(
+                  'hls-recovery',
+                  reason || plan.reason,
+                  {
+                    action: plan.action,
+                    planReason: plan.reason,
+                    errorType,
+                    errorDetails,
+                    fatal,
+                    stallCount: state.stallCount,
+                    stallWindowCount: state.stallWindowCount,
+                    stallWindowAgeMs:
+                      state.stallWindowStartedAt > 0
+                        ? now - state.stallWindowStartedAt
+                        : 0,
+                    networkRecoveryAttempts: state.networkRecoveryAttempts,
+                    mediaRecoveryAttempts: state.mediaRecoveryAttempts,
+                    currentTime: Number((video.currentTime || 0).toFixed(2)),
+                    readyState: video.readyState,
+                    networkState: video.networkState,
+                    paused: video.paused,
+                    ended: video.ended,
+                    playbackMode: playbackModeRef.current,
+                    bufferedRanges,
+                    lastHealthyProgressAt: state.lastHealthyProgressAt,
+                  },
+                  {
+                    playbackUrl: video.currentSrc || videoUrlRef.current,
+                  }
+                );
+                state.lastRecoveryAction = plan.action;
+                state.lastRecoveryActionAt = now;
+                executeRecoveryPlan(reason || plan.reason, plan.action);
+              };
+
+              removeHlsVideoRecoveryListeners(video);
+
+              const handleVideoWaiting = () => {
+                clearWaitingRecoveryTimer();
+                resetProgressiveSourceProbeStability();
+                if (typeof window === 'undefined') {
+                  return;
+                }
+
+                const timerSessionId =
+                  hlsRecoveryStateRef.current.playbackSessionId;
+                const timerPlaybackUrl = getHlsRecoveryGuardPlaybackUrl({
+                  videoCurrentSrc: video.currentSrc,
+                  playbackUrl: videoUrlRef.current,
+                  fallbackUrl: url,
+                });
+                const timerVideo = video;
+                const startedAt = Date.now();
+                waitingRecoveryTimerRef.current = window.setTimeout(() => {
+                  waitingRecoveryTimerRef.current = null;
+                  const state = hlsRecoveryStateRef.current;
+                  const now = Date.now();
+                  const legacyIsUserPaused =
+                    state.userPausedAt > 0 && video.paused;
+                  if (
+                    !isSessionAutomaticEffectAllowed(
+                      'same-source-recovery',
+                      now,
+                      legacyIsUserPaused
+                    )
+                  ) {
+                    emitPlaybackDebugLog(
+                      'hls-recovery-ignored',
+                      '已忽略 HLS.js waiting 恢复',
+                      {
+                        reason: 'intent-gate',
+                        intentAuthority: getPlaybackIntentAuthorityMode(),
+                        playbackIntent:
+                          playbackSessionStateRef.current.playbackIntent,
+                        timerSessionId,
+                        currentSessionId: state.playbackSessionId,
+                        startedAt,
+                        waitedMs: now - startedAt,
+                        currentTime: Number(
+                          (video.currentTime || 0).toFixed(2)
+                        ),
+                        paused: video.paused,
+                      },
+                      {
+                        playbackUrl:
+                          video.currentSrc || videoUrlRef.current || url,
+                      }
+                    );
+                    return;
+                  }
+
+                  const useLegacyGuard =
+                    getPlaybackIntentAuthorityMode() === 'legacy';
+                  const guard = shouldTriggerHlsWaitingRecovery({
+                    timerSessionId,
+                    currentSessionId: state.playbackSessionId,
+                    timerPlaybackUrl,
+                    currentPlaybackUrl: getHlsRecoveryGuardPlaybackUrl({
+                      videoCurrentSrc: video.currentSrc,
+                      playbackUrl: videoUrlRef.current,
+                      fallbackUrl: url,
+                    }),
+                    isSameVideoElement:
+                      artPlayerRef.current?.video === timerVideo,
+                    isEnded: video.ended,
+                    isUserPaused: useLegacyGuard ? legacyIsUserPaused : false,
+                    isSeeking: useLegacyGuard
+                      ? state.isSeeking || video.seeking
+                      : video.seeking,
+                    nowMs: now,
+                    manualInteractionUntilMs: useLegacyGuard
+                      ? state.manualInteractionUntil
+                      : 0,
+                    seekBufferGraceUntilMs: useLegacyGuard
+                      ? state.seekBufferGraceUntil
+                      : 0,
+                  });
+                  if (!guard.shouldTrigger) {
+                    emitPlaybackDebugLog(
+                      'hls-recovery-ignored',
+                      '已忽略 HLS.js waiting 恢复',
+                      {
+                        reason: guard.reason,
+                        timerSessionId,
+                        currentSessionId: state.playbackSessionId,
+                        startedAt,
+                        waitedMs: now - startedAt,
+                        currentTime: Number(
+                          (video.currentTime || 0).toFixed(2)
+                        ),
+                        readyState: video.readyState,
+                        networkState: video.networkState,
+                        paused: video.paused,
+                        seeking: video.seeking,
+                        ended: video.ended,
+                      },
+                      {
+                        playbackUrl:
+                          video.currentSrc || videoUrlRef.current || url,
+                      }
+                    );
+                    return;
+                  }
+                  triggerRecovery(
+                    '播放器等待缓冲超时',
+                    'mediaError',
+                    'waitingTimeout',
+                    false
+                  );
+                }, 4000);
+              };
+
+              const handleVideoPlaying = () => {
+                clearWaitingRecoveryTimer();
+                markHlsPlaybackProgress(video.currentTime || 0);
+                reportPlaybackStarvation(video);
+                scheduleProgressiveSourceProbe();
+              };
+
+              const handleVideoCanplay = () => {
+                clearWaitingRecoveryTimer();
+              };
+
+              const handleVideoTimeupdate = () => {
+                clearWaitingRecoveryTimer();
+                if (
+                  dispatchTimeupdateForAdSkip(
+                    video,
+                    getPlaybackRuntimePlatform()
+                  )
+                ) {
+                  return;
+                }
+                markHlsPlaybackProgress(video.currentTime || 0);
+                reportPlaybackStarvation(video);
+                scheduleProgressiveSourceProbe();
+              };
+
+              const handleVideoSeeking = () => {
+                // Even a browser/system seek makes an older history read stale.
+                // This does not relabel that seek as a user gesture.
+                historyReadSequenceRef.current += 1;
+                resetProgressiveSourceProbeStability();
+                if (systemSeekInFlightRef.current) {
+                  return;
+                }
+                markHlsUserSeeking(video.currentTime || 0);
+              };
+
+              const handleVideoSeeked = () => {
+                resetProgressiveSourceProbeStability();
+                if (systemSeekInFlightRef.current) {
+                  systemSeekInFlightRef.current = false;
+                  settleSystemRecoverySeekIfNeeded();
+                  if (
+                    playbackSessionStateRef.current.playbackIntent !==
+                      'user-paused' &&
+                    video.paused
+                  ) {
+                    void video.play().catch(() => undefined);
+                  }
+                  return;
+                }
+                markHlsUserSeeked(video.currentTime || 0);
+              };
+
+              video.recoveryWaitingListener = handleVideoWaiting;
+              video.recoveryPlayingListener = handleVideoPlaying;
+              video.recoveryCanplayListener = handleVideoCanplay;
+              video.recoveryTimeupdateListener = handleVideoTimeupdate;
+              video.recoverySeekingListener = handleVideoSeeking;
+              video.recoverySeekedListener = handleVideoSeeked;
+              video.addEventListener('waiting', handleVideoWaiting);
+              video.addEventListener('playing', handleVideoPlaying);
+              video.addEventListener('canplay', handleVideoCanplay);
+              video.addEventListener('timeupdate', handleVideoTimeupdate);
+              video.addEventListener('seeking', handleVideoSeeking);
+              video.addEventListener('seeked', handleVideoSeeked);
+
+              hls.on(Hls.Events.ERROR, function (event: any, data: any) {
+                console.error('HLS Error:', event, data);
+                triggerRecovery(
+                  data?.fatal ? 'HLS 致命错误' : 'HLS 播放异常',
+                  data?.type,
+                  data?.details,
+                  Boolean(data?.fatal)
+                );
+              });
+            },
+          },
+          icons: {
+            loading:
+              '<img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI1MCIgaGVpZ2h0PSI1MCIgdmlld0JveD0iMCAwIDUwIDUwIj48cGF0aCBkPSJNMjUuMjUxIDYuNDYxYy0xMC4zMTggMC0xOC42ODMgOC4zNjUtMTguNjgzIDE4LjY4M2g0LjA2OGMwLTguMDcgNi41NDUtMTQuNjE1IDE0LjYxNS0xNC42MTVWNi40NjF6IiBmaWxsPSIjMDA5Njg4Ij48YW5pbWF0ZVRyYW5zZm9ybSBhdHRyaWJ1dGVOYW1lPSJ0cmFuc2Zvcm0iIGF0dHJpYnV0ZVR5cGU9IlhNTCIgZHVyPSIxcyIgZnJvbT0iMCAyNSAyNSIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiIHRvPSIzNjAgMjUgMjUiIHR5cGU9InJvdGF0ZSIvPjwvcGF0aD48L3N2Zz4=">',
+          },
+          // 控制栏配置
+          controls: [
+            {
+              name: 'nextEpisode',
+              position: 'left',
+              index: 13,
+              html: '<i class="art-icon flex"><svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" fill="currentColor"/></svg></i>',
+              tooltip: '播放下一集',
+              click: function () {
+                handleNextEpisode();
+              },
+            },
+            {
+              name: 'markAdSkip',
+              position: 'right',
+              index: 8,
+              html: '<span style="font-size:12px;line-height:1;white-space:nowrap;padding:6px 8px;display:inline-block;min-width:44px;text-align:center">跳广告</span>',
+              tooltip: '标记广告并跳过',
+              click: function () {
+                handleMarkAdSkipRef.current?.();
+              },
+            },
+            {
+              name: 'cast',
+              position: 'right',
+              index: 9,
+              html: castControlIcon,
+              tooltip:
+                castStatusRef.current === 'connected'
+                  ? '已投屏'
+                  : castStatusRef.current === 'connecting'
+                  ? '正在连接投屏'
+                  : '投屏',
+              click: async function (this: any, component: any) {
+                const castControlElement = component?.$parent as
+                  | HTMLElement
+                  | undefined;
+                const directUrl = originalVideoUrlRef.current;
+                const playbackUrl = videoUrlRef.current;
+                const proxyUrl = buildHlsProxyUrl(directUrl);
+
+                castStatusRef.current = 'connecting';
+                updateCastControlElement(
+                  castControlElement,
+                  'connecting',
+                  '正在连接投屏'
+                );
+
+                const result = await requestCastPlayback({
+                  video: this.video as HTMLVideoElement | null | undefined,
+                  disableRemotePlayback:
+                    playbackPolicyRef.current?.disableRemotePlayback ?? false,
+                  media: {
+                    title: videoTitleRef.current || videoTitle || '正在播放',
+                    subtitle: `第 ${currentEpisodeIndexRef.current + 1} 集 · ${
+                      detailRef.current?.source_name || ''
+                    }`.trim(),
+                    poster: detailRef.current?.poster || videoCover,
+                    directUrl,
+                    proxyUrl,
+                    playbackUrl,
+                  },
+                  onNotice: (message) => showPlayerNotice(this, message),
+                });
+
+                castStatusRef.current = result.status;
+                updateCastControlElement(
+                  castControlElement,
+                  result.status,
+                  result.status === 'connected' ? '已投屏' : '投屏'
+                );
+                showPlayerNotice(this, result.message);
+              },
+            },
+          ],
+          // 可撤销广告跳过 / 标记反馈：挂在 ArtPlayer 内部，全屏仍可见
+          layers: [
+            {
+              name: 'adSkipUndo',
+              html: '<button type="button" aria-label="撤销广告跳过并恢复播放位置" style="border-radius:9999px;border:1px solid rgba(255,255,255,0.25);background:rgba(0,0,0,0.8);padding:8px 16px;font-size:14px;font-weight:500;color:#fff;backdrop-filter:blur(8px);cursor:pointer">已为你跳过广告 · 点此恢复</button>',
+              style: {
+                display: 'flex',
+                position: 'absolute',
+                left: '0',
+                right: '0',
+                bottom: '56px',
+                justifyContent: 'center',
+                alignItems: 'center',
+                pointerEvents: 'none',
+                zIndex: '50',
+              },
+              mounted: function (element: HTMLElement) {
+                element.classList.add('player-undo-bar');
+                element.dataset.open = 'false';
+                element.setAttribute('aria-hidden', 'true');
+                const button = element.querySelector('button');
+                button?.addEventListener('click', (event) => {
+                  event.stopPropagation();
+                  handleUndoAdSkipRef.current?.();
+                });
+              },
+            },
+            {
+              name: 'autoSourceSwitchUndo',
+              html: '<button type="button" aria-label="撤销自动切换播放源" style="border-radius:12px;border:1px solid rgba(255,255,255,0.35);background:rgba(0,0,0,0.88);padding:10px 18px;font-size:15px;font-weight:600;color:#fff;backdrop-filter:blur(10px);cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,0.35)">已自动切换线路 · 点此撤销</button>',
+              style: {
+                display: 'flex',
+                position: 'absolute',
+                left: '0',
+                right: '0',
+                bottom: '64px',
+                justifyContent: 'center',
+                alignItems: 'center',
+                pointerEvents: 'none',
+                zIndex: '55',
+              },
+              mounted: function (element: HTMLElement) {
+                element.classList.add('player-undo-bar');
+                element.dataset.open = 'false';
+                element.setAttribute('aria-hidden', 'true');
+                const button = element.querySelector('button');
+                button?.addEventListener('click', (event) => {
+                  event.stopPropagation();
+                  handleUndoAutoSourceSwitchRef.current?.();
+                });
+              },
+            },
+            {
+              name: 'adSkipMarkFeedback',
+              html: '<div data-ad-skip-feedback role="status" style="border-radius:9999px;border:1px solid rgba(255,255,255,0.25);background:rgba(0,0,0,0.8);padding:8px 16px;font-size:14px;font-weight:500;color:#fff;backdrop-filter:blur(8px)"></div>',
+              style: {
+                display: 'none',
+                position: 'absolute',
+                left: '0',
+                right: '0',
+                bottom: '56px',
+                justifyContent: 'center',
+                alignItems: 'center',
+                pointerEvents: 'none',
+                zIndex: '50',
+              },
+            },
+          ],
+        });
+
+        // 监听播放器事件
+        artPlayerRef.current.on('document:mousemove', () => {
+          // A virtual remote cursor can stay over the toolbar indefinitely.
+          if (isTvModeRef.current)
+            artPlayerRef.current.controls.isHover = false;
+        });
+
+        artPlayerRef.current.on('ready', () => {
+          setErrorKind('generic');
+          setError(null);
+          // 更新视频时长
+          const duration = artPlayerRef.current.duration || 0;
+          setVideoDuration(duration);
+          syncAdSkipPlayerChrome();
+          syncTvPlayerControls();
+        });
+
+        artPlayerRef.current.on('control', () => {
+          syncAdSkipPlayerChrome();
+        });
+
+        artPlayerRef.current.on('video:volumechange', () => {
+          lastVolumeRef.current = artPlayerRef.current.volume;
+        });
+
+        artPlayerRef.current.on('video:waiting', () => {
+          revealDrainedPlaybackFailure(artPlayerRef.current.video);
+        });
+
+        artPlayerRef.current.on('video:play', () => {
+          markHlsUserPlay();
+          syncTvPlayerControls();
+        });
+
+        artPlayerRef.current.on('video:pause', () => {
+          resetProgressiveSourceProbeStability();
+          const pause = consumeSystemPause(systemPausePendingRef.current);
+          if (pause.clearPending) {
+            systemPausePendingRef.current = false;
+          }
+          if (!pause.isUserPause) {
+            syncTvPlayerControls();
+            return;
+          }
+          const video = artPlayerRef.current.video as
+            | HTMLVideoElement
+            | undefined;
+          markHlsUserPause(video?.currentTime || 0);
+          syncTvPlayerControls();
+        });
+
+        // 监听播放时间更新（用于跳过功能）
+        artPlayerRef.current.on('video:timeupdate', () => {
+          const currentTime = artPlayerRef.current.currentTime || 0;
+          publishPlayTimeForUi(currentTime);
+          clearWaitingRecoveryTimer();
+          markHlsPlaybackProgress(currentTime);
+          const progressVideo = artPlayerRef.current.video as
+            | HTMLVideoElement
+            | undefined;
+          if (progressVideo) {
+            reportPlaybackStarvation(progressVideo);
+          }
+          scheduleProgressiveSourceProbe();
+
+          // 同时更新时长（防止ready事件中获取不到）
+          const duration = artPlayerRef.current.duration || 0;
+          if (duration > 0 && videoDuration !== duration) {
+            setVideoDuration(duration);
+          }
+          syncTvPlayerControls();
+        });
+
+        artPlayerRef.current.on('fullscreen', syncTvPlayerFullscreenFocus);
+        artPlayerRef.current.on('fullscreenWeb', syncTvPlayerFullscreenFocus);
+
+        // 监听视频可播放事件；与 MANIFEST_PARSED 共用 finalize，避免早到的
+        // canplay 被 stale 门控丢掉后不再恢复进度。
+        const metadataPlayer = artPlayerRef.current;
+        artPlayerRef.current.on('video:loadedmetadata', () => {
+          if (artPlayerRef.current !== metadataPlayer) return;
+          if (
+            episodeMetadataPendingRef.current &&
+            episodePreviousHlsRef.current &&
+            metadataPlayer.video.hls === episodePreviousHlsRef.current
+          )
+            return;
+
+          // ArtPlayer resets switchUrl to zero in this same metadata event.
+          // Earlier canplay/playing from the old resource cannot publish progress.
+          if (episodeMetadataPendingRef.current) {
+            metadataPlayer.currentTime = 0;
+            currentPlayTimeRef.current = 0;
+            hlsRecoveryStateRef.current.lastPlaybackTime = 0;
+          }
+          episodeMetadataPendingRef.current = false;
+        });
+        artPlayerRef.current.on('video:canplay', () => {
+          if (finalizeSourceChangeMediaReady('canplay')) {
+            playbackPreparation.markFrameReady();
+          }
+        });
+
+        artPlayerRef.current.on('video:playing', () => {
+          clearWaitingRecoveryTimer();
+          markHlsPlaybackProgress(artPlayerRef.current.currentTime || 0);
+          const playingVideo = artPlayerRef.current.video as
+            | HTMLVideoElement
+            | undefined;
+          if (playingVideo) {
+            reportPlaybackStarvation(playingVideo);
+          }
+          scheduleProgressiveSourceProbe();
+          finalizeSourceChangeMediaReady('playing');
+          // Backstop for the preparation transition: if the video is genuinely
+          // playing while the overlay is still covering (e.g. its canplay was
+          // swallowed by the source-change stale gate, or the source is direct
+          // with no manifest), dismiss the overlay now. markFrameReady is
+          // idempotent — the provider guards on phase/generation.
+          playbackPreparation.markFrameReady();
+        });
+
+        artPlayerRef.current.on('error', (err: any) => {
+          if (!canApplyStartupResult()) return;
+          const errorSessionId = hlsRecoveryStateRef.current.playbackSessionId;
+          const errorAttemptId = sourceChangeAttemptIdRef.current;
+          console.error('播放器错误:', err);
+          emitPlaybackDebugLog(
+            'player-error',
+            '播放器报告错误',
+            {
+              error:
+                err instanceof Error
+                  ? err.message
+                  : typeof err === 'string'
+                  ? err
+                  : String(err || 'unknown'),
+            },
+            {
+              playbackUrl:
+                artPlayerRef.current?.video?.currentSrc || videoUrlRef.current,
+            }
+          );
+
+          if (
+            playbackSessionStateRef.current.playbackIntent === 'user-paused' ||
+            playbackSessionStateRef.current.resumeIntentAfterSeek ===
+              'user-paused'
+          ) {
+            dispatchPlaybackSessionEvent({
+              type: 'video.error',
+              nowMs: Date.now(),
+              snapshot: getCurrentVideoSnapshot(),
+            });
+            return;
+          }
+
+          if (playbackSessionStateRef.current.sourceChangeInFlight) {
+            emitPlaybackDebugLog(
+              'player-error-deferred',
+              '换源或起播仍在进行，等待 HLS 结果或起播超时',
+              {
+                sourceChangeAttemptId: sourceChangeAttemptIdRef.current,
+                sourceKey: getCurrentSourceKey(),
+              }
+            );
+            return;
+          }
+
+          void trySwitchToNextAvailableSource(
+            '播放器错误，自动切换到其他播放源'
+          ).then((switched) => {
+            if (
+              switched ||
+              !canApplyStartupResult() ||
+              hlsRecoveryStateRef.current.playbackSessionId !==
+                errorSessionId ||
+              sourceChangeAttemptIdRef.current !== errorAttemptId
+            ) {
+              return;
+            }
+
+            if (!startupFeedbackSentRef.current) {
+              startupFeedbackSentRef.current = true;
+              const startupTimeMs =
+                playbackStartupStartedAtRef.current &&
+                playbackStartupStartedAtRef.current > 0
+                  ? Date.now() - playbackStartupStartedAtRef.current
+                  : undefined;
+              const sessionError =
+                err instanceof Error
+                  ? err.message
+                  : typeof err === 'string'
+                  ? err
+                  : '播放器启动失败';
+              rememberCurrentSourcePlaybackQuality({
+                mode: 'unavailable',
+                startupTimeMs,
+                lastError: sessionError,
+                confidence: 'medium',
+              });
+              void reportPlaybackFeedback({
+                sourceKey: getCurrentSourceKey(),
+                platform: getPlaybackProbePlatform(),
+                playbackDomain: getCurrentPlaybackDomain(),
+                title: videoTitleRef.current,
+                playbackMode: playbackModeRef.current,
+                startupSuccess: false,
+                startupTimeMs,
+                switchedToProxy: playbackModeRef.current === 'proxy',
+                sessionError,
+              });
+            }
+          });
+          return;
+        });
+
+        // 监听视频播放结束事件，自动播放下一集（先存上一集完成态）
+        artPlayerRef.current.on('video:ended', () => {
+          const d = detailRef.current;
+          const idx = currentEpisodeIndexRef.current;
+          if (d && d.episodes && idx < d.episodes.length - 1) {
+            const player = artPlayerRef.current;
+            const endedProgress = resolveEpisodeProgressSnapshot({
+              episodeIndex: idx,
+              playTime: player?.currentTime || 0,
+              totalTime: player?.duration || 0,
+            });
+            const nextEpisodeIndex = idx + 1;
+            const result = dispatchPlaybackSessionEvent({
+              type: 'video.ended',
+              nextEpisodeIndex,
+              nowMs: Date.now(),
+            });
+            // Session episode moves to next immediately. Keep saves of the
+            // finished episode on the snapped media until that next episode
+            // actually reaches canplay — or a manual pick replaces it.
+            beginEpisodeProgressEpoch(nextEpisodeIndex);
+            endedAutoAdvancePendingRef.current = true;
+            void executeSaveProgressEffects(result.effects, {
+              playTime: endedProgress.playTime,
+              totalTime: endedProgress.totalTime,
+            }).then(() => {
+              if (!endedAutoAdvancePendingRef.current) {
+                return;
+              }
+              endedAutoAdvanceTimerRef.current = window.setTimeout(() => {
+                endedAutoAdvanceTimerRef.current = null;
+                endedAutoAdvancePendingRef.current = false;
+                if (
+                  !shouldAutoAdvanceEndedEpisode({
+                    endedEpisodeIndex: idx,
+                    currentEpisodeIndex: currentEpisodeIndexRef.current,
+                  })
+                ) {
+                  return;
+                }
+                setCurrentEpisodeIndex(nextEpisodeIndex);
+              }, 1000);
+            });
+          }
+        });
+
+        artPlayerRef.current.on('video:timeupdate', () => {
+          const now = Date.now();
+          const interval = getPlayRecordHeartbeatIntervalMs(
+            getRuntimeStorageType()
+          );
+          if (now - lastSaveTimeRef.current > interval) {
+            requestSaveCurrentPlayProgress('heartbeat');
+            lastSaveTimeRef.current = now;
+          }
+        });
+
+        artPlayerRef.current.on('pause', () => {
+          requestSaveCurrentPlayProgress('pause');
+        });
+
+        if (artPlayerRef.current?.video) {
+          applyVideoElementPolicy(
+            artPlayerRef.current.video as HTMLVideoElement
+          );
+        }
+      } catch (err) {
+        console.error('创建播放器失败:', err);
+        setPlaybackError('播放器初始化失败', 'player');
+      }
+    };
+
+    setupPlayer();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [videoUrl, loading, playerSetupGeneration]);
+
+  // 当组件卸载时清理定时器
+  useEffect(() => {
+    return () => {
+      if (saveIntervalRef.current) {
+        clearInterval(saveIntervalRef.current);
+      }
+
+      clearWaitingRecoveryTimer();
+      clearSourceChangeTimeoutTimer();
+      clearProgressiveSourceProbeTimer();
+      disposeCurrentPlayer();
+    };
+  }, []);
+
+  const startupControls = {
+    startupPresentation,
+    startupPanelProps: {
+      selecting:
+        startupPresentation === 'selecting-source' ||
+        startupPresentation === 'loading-sources',
+      loadingSources: startupPresentation === 'loading-sources',
+      hasSources: availableSources.length > 0,
+      onContinue: handleStartupContinue,
+      onManual: handleStartupManual,
+      onReload: handleStartupReloadSources,
+      onLeave: handleStartupLeave,
+      onSearch: () =>
+        router.push(
+          `/search?q=${encodeURIComponent(searchTitle || videoTitle)}`
+        ),
+    },
+    availableSources,
+    currentEpisodeIndex,
+    currentSource,
+    currentId,
+    sourceSearchLoading,
+    sourceSearchError,
+    handleStartupManualSource,
+  };
+
+  if (loading) {
+    return {
+      phase: 'loading' as const,
+      isTvMode,
+      videoTitle,
+      ...startupControls,
+    };
+  }
+
+  if (error) {
+    return {
+      phase: 'error' as const,
+      altRetryHref,
+      error,
+      errorKind,
+      fromDiscover: fromDiscoverParam,
+      isTvMode,
+      router,
+      searchTitle,
+      videoTitle,
+    };
+  }
+
+  return {
+    phase: 'ready' as const,
+    ...startupControls,
+    adSkipMarkFeedback,
+    artPlayerRef,
+    artRef,
+    currentPlayTimeRef,
+    detail,
+    favorited,
+    handleEpisodeChange,
+    handleNextEpisode,
+    handleSourceChange,
+    handleToggleFavorite,
+    inPlayerFailure,
+    isEpisodeSelectorCollapsed,
+    episodeSelectorTab,
+    setEpisodeSelectorTab,
+    handleOpenRecoveryPanel,
+    handleRetryPlayback,
+    isSkipSettingMode,
+    isTvMode,
+    isVideoLoading,
+    playbackDebugCollapsed,
+    playbackDebugEnabled,
+    playbackDebugEvents,
+    playbackMode,
+    playbackPolicyRef,
+    precomputedSourceStatuses,
+    precomputedVideoInfo,
+    router,
+    searchTitle,
+    setInPlayerFailure,
+    setIsEpisodeSelectorCollapsed,
+    setIsSkipSettingMode,
+    setPlaybackDebugCollapsed,
+    sourceSelectionScores,
+    totalEpisodes,
+    videoCover,
+    videoDuration,
+    videoLoadingStage,
+    sourceSwitchProgress,
+    videoTitle,
+    videoUrl,
+    videoYear,
+  };
+}
+
+const PlayFallback = () => {
+  return (
+    <PageLayout activePath='/play'>
+      <InitialLoadingOverlay />
+    </PageLayout>
+  );
+};
+
+export default function PlayPage() {
+  return (
+    <Suspense fallback={<PlayFallback />}>
+      <PlayPageClient />
+    </Suspense>
+  );
+}

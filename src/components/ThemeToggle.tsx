@@ -1,0 +1,80 @@
+'use client';
+
+import { Moon, Sun } from 'lucide-react';
+import { useTheme } from 'next-themes';
+import { useCallback, useEffect, useState } from 'react';
+
+export function ThemeToggle() {
+  const [mounted, setMounted] = useState(false);
+  const { setTheme, resolvedTheme } = useTheme();
+
+  const setThemeColor = useCallback(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const rootStyle = window.getComputedStyle(document.documentElement);
+    const themeColor =
+      rootStyle.getPropertyValue('--ui-browser-bg').trim() ||
+      `rgb(${rootStyle.getPropertyValue('--ui-bg').trim()})`;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (!meta) {
+      const meta = document.createElement('meta');
+      meta.name = 'theme-color';
+      meta.content = themeColor;
+      document.head.appendChild(meta);
+    } else {
+      meta.setAttribute('content', themeColor);
+    }
+  }, []);
+
+  useEffect(() => {
+    setMounted(true);
+    setThemeColor();
+  }, [resolvedTheme, setThemeColor]);
+
+  if (!mounted) {
+    // 渲染一个占位符以避免布局偏移
+    return <div className='h-9 w-9' />;
+  }
+
+  const toggleTheme = () => {
+    // 检查当前主题，如果 resolvedTheme 为 undefined，默认切换到 dark
+    const currentTheme = resolvedTheme || 'light';
+    const targetTheme = currentTheme === 'dark' ? 'light' : 'dark';
+
+    setThemeColor();
+
+    // 使用更好的类型定义
+    const documentWithTransition = document as Document & {
+      startViewTransition?: (callback: () => void) => void;
+    };
+
+    if (!documentWithTransition.startViewTransition) {
+      setTheme(targetTheme);
+      return;
+    }
+
+    documentWithTransition.startViewTransition(() => {
+      setTheme(targetTheme);
+    });
+  };
+
+  return (
+    <button
+      onClick={toggleTheme}
+      className='ui-icon-button'
+      aria-label={
+        (resolvedTheme || 'light') === 'dark'
+          ? '切换为浅色外观'
+          : '切换为深色外观'
+      }
+    >
+      {(resolvedTheme || 'light') === 'dark' ? (
+        <Sun aria-hidden className='h-4 w-4' />
+      ) : (
+        <Moon aria-hidden className='h-4 w-4' />
+      )}
+    </button>
+  );
+}

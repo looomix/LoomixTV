@@ -1,0 +1,186 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-primary-50: rgb(var(--ui-accent));
+  --color-primary-100: rgb(var(--ui-accent));
+  --color-primary-200: rgb(var(--ui-accent));
+  --color-primary-300: rgb(var(--ui-accent));
+  --color-primary-400: rgb(var(--ui-accent));
+  --color-primary-500: rgb(var(--ui-accent));
+  --color-primary-600: rgb(var(--ui-accent));
+  --color-primary-700: rgb(var(--ui-accent));
+  --color-primary-800: rgb(var(--ui-accent));
+  --color-primary-900: rgb(var(--ui-accent));
+}
+
+@layer base {
+  .cursor-newtab {
+    cursor: url('/images/new-tab.png') 10 10, pointer;
+  }
+
+  /* 移动端默认 body 为 text-sm；输入框至少 16px，避免 iOS 聚焦缩放 */
+  input:not([type='button']):not([type='submit']):not([type='reset']):not(
+      [type='checkbox']
+    ):not([type='radio']):not([type='range']):not([type='file']):not(
+      [type='color']
+    ):not([type='hidden']),
+  textarea,
+  select {
+    font-size: 1rem;
+  }
+
+  /* #region  /**=========== Typography =========== */
+  .h0 {
+    @apply font-primary text-3xl font-bold md:text-5xl;
+  }
+
+  h1,
+  .h1 {
+    @apply font-primary text-2xl font-bold md:text-4xl;
+  }
+
+  h2,
+  .h2 {
+    @apply font-primary text-xl font-bold md:text-3xl;
+  }
+
+  h3,
+  .h3 {
+    @apply font-primary text-lg font-bold md:text-2xl;
+  }
+
+  h4,
+  .h4 {
+    @apply font-primary text-base font-bold md:text-lg;
+  }
+
+  body,
+  .p {
+    @apply font-primary text-sm md:text-base;
+  }
+  /* #endregion  /**======== Typography =========== */
+
+  .layout {
+    /* 1100px */
+    max-width: 68.75rem;
+    @apply mx-auto w-11/12;
+  }
+
+  .bg-dark a.custom-link {
+    border-color: rgb(var(--ui-border));
+  }
+
+  .bg-dark a.custom-link:hover {
+    border-color: transparent;
+  }
+
+  /* Class to adjust with sticky footer */
+  .min-h-main {
+    @apply min-h-[calc(100dvh-56px)];
+  }
+}
+
+@layer utilities {
+  .tv-browse-navigation {
+    scroll-behavior: auto;
+  }
+
+  .animated-underline {
+    background-image: linear-gradient(transparent, transparent),
+      linear-gradient(
+        to right,
+        var(--color-primary-400),
+        var(--color-primary-500)
+      );
+    background-size: 100% 2px, 0 2px;
+    background-position: 100% 100%, 0 100%;
+    background-repeat: no-repeat;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .animated-underline {
+      transition: 0.3s ease;
+      transition-property: background-size, color, background-color,
+        border-color;
+    }
+  }
+  .animated-underline:hover,
+  .animated-underline:focus-visible {
+    background-size: 0 2px, 100% 2px;
+  }
+
+  [data-tv-mode='true']
+    :is(
+      button:not(:disabled),
+      a[href],
+      input[data-tv-input]:not(:disabled),
+      textarea[data-tv-input]:not(:disabled),
+      select[data-tv-input]:not(:disabled),
+      [role='button']:not([aria-disabled='true']),
+      [role='slider']:not([aria-disabled='true'])
+    ):focus {
+    outline: 3px solid rgb(var(--ui-focus));
+    outline-offset: 3px;
+    box-shadow: none;
+  }
+
+  .art-video-player[data-tv-mode='true']
+    :is(
+      [data-tv-player-control='true'],
+      [data-tv-player-setting='true']
+    ):focus {
+    outline: 4px solid rgb(var(--ui-focus));
+    outline-offset: -4px;
+    box-shadow: none;
+    border-radius: 8px;
+    background: rgb(var(--ui-focus) / 0.16);
+    opacity: 1;
+  }
+
+  .art-video-player[data-tv-mode='true']
+    .art-control-progress[data-tv-player-control='true'] {
+    min-height: 24px;
+  }
+
+  [data-tv-browse='true']
+    :is(
+      button:not([tabindex='-1']),
+      a[href],
+      input[data-tv-input],
+      textarea[data-tv-input],
+      select[data-tv-input]
+    ) {
+    min-height: 64px;
+    min-width: 64px;
+    scroll-margin: 1rem;
+  }
+
+  [data-tv-browse='true'] .ui-reveal {
+    animation: none;
+  }
+
+  [data-tv-browse='true'] .text-xs {
+    font-size: 1.375rem;
+    line-height: 1.5;
+  }
+
+  [data-tv-browse='true'] .text-sm {
+    font-size: 1.375rem;
+    line-height: 1.5;
+  }
+
+  [data-tv-card-primary]:focus {
+    outline-offset: -6px !important;
+  }
+
+  .tv-history-confirm button {
+    min-height: 48px;
+    min-width: 80px;
+  }
+
+  .tv-history-confirm button:focus {
+    outline: 3px solid rgb(var(--ui-focus));
+    outline-offset: 3px;
+  }
+}

@@ -1,0 +1,6 @@
+- [AI find parity baseline](project_ai_find_parity_baseline.md) — Check AI find against the 2026-05-16 plan: opt-in UI, disabled rejection, three-tool loop.
+- [SSRF in Proxy/Probe Endpoints](ssrf_proxy_endpoints.md) — Accepting arbitrary URLs via `?url=` param with no validation before server-side fetch
+- [localStorage Race Condition](localstorage_race_condition.md) — `rememberSourceDomainPreference` read-modify-write not atomic under concurrent probe calls
+- [Global Type for RUNTIME_CONFIG Not Used](global_type_issue.md) — Uses `(window as any).RUNTIME_CONFIG` despite declared global augmentation in types.ts
+- [Review Output in Docs Markdown](feedback_review_output_docs.md) — For code reviews, save deliverables as docs/*.md reports.
+- [Recent Playrecords Partial Cache Regression](recent_playrecords_partial_cache_regression.md) — Recent-only load can break optimistic playrecord mutations.

@@ -1,0 +1,22 @@
+name = "loomix"
+compatibility_date = "2026-05-11"
+compatibility_flags = ["nodejs_compat"]
+pages_build_output_dir = ".vercel/output/static"
+
+# 这个文件只提供 D1 和 Cron 的最小模板。
+# 真正启用前，请把下面的数据库名、数据库 ID 和 Cron 时间改成你自己的值。
+
+[[d1_databases]]
+binding = "DB"
+database_name = "loomix-local"
+database_id = "e3fd68ad-ab9d-4857-a20d-a09c186c0ec2"
+migrations_dir = "migrations"
+
+[vars]
+NEXT_PUBLIC_STORAGE_TYPE = "d1"
+SOURCE_RANKING_ENABLED = "true"
+NEXT_PUBLIC_SOURCE_RANKING_ENABLED = "true"
+SOURCE_RANKING_FALLBACK_TO_LIVE = "true"
+SOURCE_RANKING_CRON_ENABLED = "true"
+# PASSWORD 和 AUTH_SIGNING_SECRET 需要作为 secret 单独配置，不要写入仓库
+USERNAME = "admin"

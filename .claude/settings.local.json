@@ -1,0 +1,38 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\docs/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Bash(pnpm run dev:*)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV\\src\\components/**)",
+      "Read(/G:\\Xiqiuqiu_space\\All_Projects\\codeFromCC\\LoomixTV/**)",
+      "Bash(npm run dev)",
+      "Bash(npm run lint)",
+      "Bash(npm run build)",
+      "mcp__plugin_playwright_playwright__browser_navigate",
+      "mcp__plugin_playwright_playwright__browser_resize",
+      "mcp__plugin_playwright_playwright__browser_take_screenshot",
+      "mcp__plugin_playwright_playwright__browser_snapshot"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}
