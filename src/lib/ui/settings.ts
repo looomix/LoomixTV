@@ -24,11 +24,6 @@ export const managementSettingsGroups = [
         label: '用户配置',
         description: '注册开关、账号与访问权限',
       },
-      {
-        id: 'inviteConfig',
-        label: '注册邀请码',
-        description: '邀请注册与邀请码管理',
-      },
     ],
   },
   {

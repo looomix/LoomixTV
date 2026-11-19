@@ -4,7 +4,6 @@ import { getClientIp, verifyTurnstileToken } from '@/lib/turnstile';
 export interface RegistrationSecurityConfig {
   turnstileRequired: boolean;
   turnstileSecretKey: string;
-  inviteRequired: boolean;
   passwordMinLength: number;
   ipWindowSeconds: number;
   ipWindowLimit: number;
@@ -14,7 +13,6 @@ export interface RegistrationSecurityInput {
   username: string;
   password: string;
   ip: string;
-  inviteCode?: string;
   turnstileToken?: string;
   now?: number;
   env?: Record<string, unknown>;
@@ -25,14 +23,6 @@ export interface RegistrationSecurityResult {
   ok: boolean;
   status: number;
   error?: string;
-}
-
-interface InviteRow {
-  code: string;
-  max_uses: number;
-  used_count: number;
-  disabled: number;
-  expires_at: number | null;
 }
 
 interface CountRow {
@@ -75,10 +65,6 @@ export function getRegistrationSecurityConfig(
     ),
     turnstileSecretKey:
       String(getEnvValue(env, 'TURNSTILE_SECRET_KEY') || '').trim(),
-    inviteRequired: parseBoolean(
-      getEnvValue(env, 'REGISTER_INVITE_REQUIRED'),
-      true
-    ),
     passwordMinLength: parseNumber(
       getEnvValue(env, 'REGISTER_PASSWORD_MIN_LENGTH'),
       8,
@@ -108,96 +94,6 @@ export function getRegistrationDatabase(
 
 export function getRequestIp(headers: Headers): string {
   return getClientIp(headers);
-}
-
-async function checkInvite({
-  db,
-  code,
-  now,
-}: {
-  db: D1DatabaseLike;
-  code?: string;
-  now: number;
-}): Promise<RegistrationSecurityResult> {
-  const normalizedCode = code?.trim();
-  if (!normalizedCode) {
-    return { ok: false, status: 400, error: '请输入邀请码' };
-  }
-
-  const invite = await db
-    .prepare(
-      `SELECT code, max_uses, used_count, disabled, expires_at
-       FROM registration_invites
-       WHERE code = ?`
-    )
-    .bind(normalizedCode)
-    .first<InviteRow>();
-
-  if (!invite || invite.disabled) {
-    return { ok: false, status: 400, error: '邀请码无效' };
-  }
-
-  if (invite.expires_at && invite.expires_at <= now) {
-    return { ok: false, status: 400, error: '邀请码已过期' };
-  }
-
-  if (invite.used_count >= invite.max_uses) {
-    return { ok: false, status: 400, error: '邀请码已被使用' };
-  }
-
-  return { ok: true, status: 200 };
-}
-
-async function consumeInvite({
-  db,
-  code,
-  now,
-}: {
-  db: D1DatabaseLike;
-  code?: string;
-  now: number;
-}) {
-  const normalizedCode = code?.trim();
-  if (!normalizedCode) {
-    return false;
-  }
-
-  const result = (await db
-    .prepare(
-      `UPDATE registration_invites
-       SET used_count = used_count + 1, updated_at = ?
-       WHERE code = ?
-         AND disabled = 0
-         AND used_count < max_uses
-         AND (expires_at IS NULL OR expires_at > ?)`
-    )
-    .bind(now, normalizedCode, now)
-    .run()) as { meta?: { changes?: number } } | undefined;
-
-  return (result?.meta?.changes ?? 1) > 0;
-}
-
-export async function consumeRegistrationInvite(
-  input: RegistrationSecurityInput
-): Promise<RegistrationSecurityResult> {
-  const config = getRegistrationSecurityConfig(input.env);
-  const db = getRegistrationDatabase(input.env);
-  const now = input.now ?? Date.now();
-
-  if (!db || !config.inviteRequired) {
-    return { ok: true, status: 200 };
-  }
-
-  const consumed = await consumeInvite({
-    db,
-    code: input.inviteCode,
-    now,
-  });
-  if (!consumed) {
-    return { ok: false, status: 400, error: '邀请码已被使用' };
-  }
-
-  return { ok: true, status: 200 };
 }
 
 async function checkIpFrequency({
@@ -243,7 +139,7 @@ export async function validateRegistrationSecurity(
     };
   }
 
-  if (!db && (config.inviteRequired || config.ipWindowLimit > 0)) {
+  if (!db && config.ipWindowLimit > 0) {
     return { ok: false, status: 500, error: '注册安全存储未配置' };
   }
 
@@ -269,17 +165,6 @@ export async function validateRegistrationSecurity(
     if (!frequency.ok) {
       return frequency;
     }
-
-    if (config.inviteRequired) {
-      const invite = await checkInvite({
-        db,
-        code: input.inviteCode,
-        now,
-      });
-      if (!invite.ok) {
-        return invite;
-      }
-    }
   }
 
   return { ok: true, status: 200 };
@@ -304,15 +189,4 @@ export async function recordRegistrationAudit(
     .run();
 
   return { ok: true, status: 200 };
-}
-
-export async function recordSuccessfulRegistration(
-  input: RegistrationSecurityInput
-): Promise<RegistrationSecurityResult> {
-  const consumed = await consumeRegistrationInvite(input);
-  if (!consumed.ok) {
-    return consumed;
-  }
-
-  return recordRegistrationAudit(input);
 }

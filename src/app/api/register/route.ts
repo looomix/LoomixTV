@@ -5,7 +5,6 @@ import { getSessionSigningSecret } from '@/lib/auth';
 import { getConfig, invalidateAdminConfigCache } from '@/lib/config';
 import { db } from '@/lib/db';
 import {
-  consumeRegistrationInvite,
   getRequestIp,
   recordRegistrationAudit,
   validateRegistrationSecurity,
@@ -59,7 +58,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: '当前未开放注册' }, { status: 400 });
     }
 
-    const { username, password, inviteCode, turnstileToken } = await req.json();
+    const { username, password, turnstileToken } = await req.json();
     if (!username || typeof username !== 'string') {
       return NextResponse.json({ error: '用户名不能为空' }, { status: 400 });
     }
@@ -79,7 +78,6 @@ export async function POST(req: NextRequest) {
       username: normalizedUsername,
       password,
       ip,
-      inviteCode,
       turnstileToken,
     });
     if (!security.ok) {
@@ -95,20 +93,6 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: '用户已存在' }, { status: 400 });
       }
 
-      const inviteConsumed = await consumeRegistrationInvite({
-        username: normalizedUsername,
-        password,
-        ip,
-        inviteCode,
-        turnstileToken,
-      });
-      if (!inviteConsumed.ok) {
-        return NextResponse.json(
-          { error: inviteConsumed.error },
-          { status: inviteConsumed.status }
-        );
-      }
-
       await db.upgradeLegacyPasswords();
       await db.registerUser(normalizedUsername, password);
 
@@ -116,7 +100,6 @@ export async function POST(req: NextRequest) {
         username: normalizedUsername,
         password,
         ip,
-        inviteCode,
         turnstileToken,
       });
       if (!recorded.ok) {

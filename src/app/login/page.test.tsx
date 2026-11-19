@@ -6,11 +6,6 @@ import {
   waitFor,
 } from '@testing-library/react';
 
-import {
-  buildRegistrationInviteLink,
-  getInviteCodeFromSearchParams,
-} from '@/lib/registration/invite-link';
-
 import useTvBrowseNavigation from '@/components/useTvBrowseNavigation';
 
 import LoginPage from '@/app/login/page';
@@ -39,7 +34,7 @@ jest.mock('@/components/ThemeToggle', () => ({
   ThemeToggle: () => <button type='button'>Theme</button>,
 }));
 
-describe('LoginPage invite link', () => {
+describe('LoginPage', () => {
   beforeEach(() => {
     mockSearchParams = new URLSearchParams();
     localStorage.clear();
@@ -48,7 +43,6 @@ describe('LoginPage invite link', () => {
     window.RUNTIME_CONFIG = {
       STORAGE_TYPE: 'd1',
       ENABLE_REGISTER: true,
-      REGISTER_INVITE_REQUIRED: true,
     };
   });
 
@@ -57,47 +51,21 @@ describe('LoginPage invite link', () => {
     jest.clearAllMocks();
   });
 
-  it('reads invite code aliases from browser query params', () => {
-    expect(
-      getInviteCodeFromSearchParams(new URLSearchParams('inviteCode=INV-1'))
-    ).toBe('INV-1');
-    expect(
-      getInviteCodeFromSearchParams(new URLSearchParams('invite=INV-2'))
-    ).toBe('INV-2');
-    expect(
-      getInviteCodeFromSearchParams(new URLSearchParams('code=INV-3'))
-    ).toBe('INV-3');
-  });
-
-  it('builds registration invite links from the current deployment origin', () => {
-    expect(
-      buildRegistrationInviteLink({
-        code: ' LOOMIX 2026 ',
-        origin: 'https://tv.example.com/admin',
-      })
-    ).toBe('https://tv.example.com/login?inviteCode=LOOMIX+2026');
-  });
-
-  it('prefills the registration invite input from the URL', async () => {
+  it('always starts on the login tab and never asks for an invite code', async () => {
     mockSearchParams = new URLSearchParams('inviteCode=LOOMIX-2026');
-    localStorage.setItem('loomix.rememberLogin', 'true');
-    localStorage.setItem('loomix.rememberedUsername', 'alice');
 
     render(<LoginPage />);
 
-    const inviteInput = await screen.findByLabelText('邀请码');
-
-    await waitFor(() => {
-      expect(inviteInput).toHaveValue('LOOMIX-2026');
-      expect(screen.getByLabelText('用户名')).toHaveValue('');
-    });
+    expect(
+      await screen.findByRole('heading', { name: '欢迎回来' })
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('邀请码')).not.toBeInTheDocument();
   });
 
-  it('keeps invite code and Turnstile fields on the registration tab only', async () => {
+  it('keeps Turnstile fields on the registration tab only', async () => {
     window.RUNTIME_CONFIG = {
       STORAGE_TYPE: 'd1',
       ENABLE_REGISTER: true,
-      REGISTER_INVITE_REQUIRED: true,
       TURNSTILE_SITE_KEY: 'site-key',
     };
 
@@ -112,7 +80,6 @@ describe('LoginPage invite link', () => {
       'autocomplete',
       'current-password'
     );
-    expect(screen.queryByLabelText('邀请码')).not.toBeInTheDocument();
     expect(document.getElementById('register-turnstile')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '注册' }));
@@ -127,7 +94,7 @@ describe('LoginPage invite link', () => {
     expect(
       screen.getByRole('button', { name: '创建 LoomixTV 账号' })
     ).toBeDisabled();
-    expect(await screen.findByLabelText('邀请码')).toBeInTheDocument();
+    expect(screen.queryByLabelText('邀请码')).not.toBeInTheDocument();
     expect(document.getElementById('register-turnstile')).not.toBeNull();
   });
 
@@ -181,14 +148,16 @@ describe('LoginPage invite link', () => {
     }
   });
 
-  it('keeps redirect and invite context when switching TV presentation', async () => {
+  it('keeps redirect context when switching TV presentation', async () => {
     mockSearchParams = new URLSearchParams(
-      'tv=1&redirect=%2Ffavorites%3Ftv%3D1&inviteCode=LOOMIX-2026'
+      'tv=1&redirect=%2Ffavorites%3Ftv%3D1'
     );
 
     render(<LoginPage />);
 
-    expect(await screen.findByLabelText('邀请码')).toHaveValue('LOOMIX-2026');
+    expect(
+      await screen.findByRole('heading', { name: '欢迎回来' })
+    ).toBeInTheDocument();
     expect(useTvBrowseNavigation).toHaveBeenCalledWith(
       expect.any(Object),
       true,
@@ -203,7 +172,6 @@ describe('LoginPage invite link', () => {
     expect(target.pathname).toBe('/login');
     expect(target.searchParams.get('tv')).toBe('0');
     expect(target.searchParams.get('redirect')).toBe('/favorites?tv=1');
-    expect(target.searchParams.get('inviteCode')).toBe('LOOMIX-2026');
     expect(screen.getByText(/方向键选择输入框/)).toBeInTheDocument();
   });
 
@@ -221,7 +189,6 @@ describe('LoginPage invite link', () => {
       expect(
         screen.queryByRole('button', { name: '注册' })
       ).not.toBeInTheDocument();
-      expect(screen.queryByLabelText('邀请码')).not.toBeInTheDocument();
       if (config.STORAGE_TYPE === 'localstorage') {
         expect(screen.queryByLabelText('用户名')).not.toBeInTheDocument();
       } else {

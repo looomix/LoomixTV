@@ -41,9 +41,6 @@
 ### 安全防护
 
 - **Turnstile 验证** &mdash; Cloudflare Turnstile 人机验证，保护注册
-- **注册邀请系统** &mdash; 管理员可创建邀请码，控制用户注册
-- **邀请链接** &mdash; 管理端复制邀请码时会生成 `/login?inviteCode=YOUR_CODE`
-  链接，打开后自动回填注册页邀请码
 - **安全会话** &mdash; httpOnly Cookie + HMAC-SHA256 签名
 - **密码哈希** &mdash; PBKDF2-SHA256（100,000 次迭代）
 
@@ -313,8 +310,6 @@ LoomixTV 使用标准 Apple CMS V10 API 格式。在项目根目录创建 `confi
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`       | Cloudflare Turnstile 站点密钥 | （空）  |
 | `TURNSTILE_SECRET_KEY`                 | Cloudflare Turnstile 密钥     | （空）  |
 | `REGISTER_TURNSTILE_REQUIRED`          | 注册时要求 Turnstile 验证     | `false` |
-| `NEXT_PUBLIC_REGISTER_INVITE_REQUIRED` | 注册需要邀请码                | `false` |
-| `REGISTER_INVITE_REQUIRED`             | 服务端邀请要求                | （空）  |
 | `REGISTER_PASSWORD_MIN_LENGTH`         | 密码最小长度                  | `6`     |
 | `REGISTER_IP_WINDOW_SECONDS`           | IP 速率限制时间窗口（秒）     | `3600`  |
 | `REGISTER_IP_WINDOW_LIMIT`             | 每 IP 每窗口最大注册次数      | `3`     |

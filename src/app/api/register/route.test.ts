@@ -1,7 +1,6 @@
 import { getConfig, invalidateAdminConfigCache } from '@/lib/config';
 import { db } from '@/lib/db';
 import {
-  consumeRegistrationInvite,
   recordRegistrationAudit,
   validateRegistrationSecurity,
 } from '@/lib/registration/security';
@@ -95,7 +94,6 @@ jest.mock('@/lib/security/session', () => ({
 jest.mock('@/lib/registration/security', () => ({
   getRequestIp: jest.fn(() => '203.0.113.10'),
   validateRegistrationSecurity: jest.fn(),
-  consumeRegistrationInvite: jest.fn(),
   recordRegistrationAudit: jest.fn(),
 }));
 
@@ -109,10 +107,6 @@ describe('register route security', () => {
   const mockedValidateRegistrationSecurity =
     validateRegistrationSecurity as jest.MockedFunction<
       typeof validateRegistrationSecurity
-    >;
-  const mockedConsumeRegistrationInvite =
-    consumeRegistrationInvite as jest.MockedFunction<
-      typeof consumeRegistrationInvite
     >;
   const mockedRecordRegistrationAudit =
     recordRegistrationAudit as jest.MockedFunction<
@@ -138,10 +132,6 @@ describe('register route security', () => {
       status: 400,
       error: '请先完成人机验证',
     });
-    mockedConsumeRegistrationInvite.mockResolvedValue({
-      ok: true,
-      status: 200,
-    });
     mockedRecordRegistrationAudit.mockResolvedValue({
       ok: true,
       status: 200,
@@ -160,7 +150,6 @@ describe('register route security', () => {
         body: JSON.stringify({
           username: 'alice',
           password: 'Galaxy123',
-          inviteCode: 'invite',
           turnstileToken: 'token',
         }),
       })
@@ -186,7 +175,6 @@ describe('register route security', () => {
         body: JSON.stringify({
           username: 'alice',
           password: 'password123',
-          inviteCode: 'invite-1',
         }),
       })
     );
@@ -201,22 +189,21 @@ describe('register route security', () => {
         username: 'alice',
         password: 'password123',
         ip: '203.0.113.10',
-        inviteCode: 'invite-1',
         turnstileToken: undefined,
       })
     );
     expect(mockedDb.registerUser).not.toHaveBeenCalled();
   });
 
-  it('does not create a user when invite consumption fails after validation', async () => {
+  it('surfaces the audit failure status when the audit record cannot be written', async () => {
     mockedValidateRegistrationSecurity.mockResolvedValue({
       ok: true,
       status: 200,
     });
-    mockedConsumeRegistrationInvite.mockResolvedValue({
+    mockedRecordRegistrationAudit.mockResolvedValue({
       ok: false,
-      status: 400,
-      error: '邀请码已被使用',
+      status: 500,
+      error: '审计写入失败',
     });
 
     const response = await POST(
@@ -229,17 +216,14 @@ describe('register route security', () => {
         body: JSON.stringify({
           username: 'alice',
           password: 'password123',
-          inviteCode: 'invite-1',
           turnstileToken: 'token',
         }),
       })
     );
 
     await expect(response.json()).resolves.toEqual({
-      error: '邀请码已被使用',
+      error: '审计写入失败',
     });
-    expect(response.status).toBe(400);
-    expect(mockedDb.registerUser).not.toHaveBeenCalled();
-    expect(mockedRecordRegistrationAudit).not.toHaveBeenCalled();
+    expect(response.status).toBe(500);
   });
 });

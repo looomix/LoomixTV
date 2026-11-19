@@ -10,7 +10,14 @@ import { IStorage } from '@/lib/types';
 export const runtime = 'edge';
 
 // 支持的操作类型
-type Action = 'add' | 'bulkAdd' | 'disable' | 'enable' | 'delete' | 'sort';
+type Action =
+  | 'add'
+  | 'bulkAdd'
+  | 'bulkDelete'
+  | 'disable'
+  | 'enable'
+  | 'delete'
+  | 'sort';
 
 interface BaseBody {
   action?: Action;
@@ -41,6 +48,7 @@ export async function POST(request: NextRequest) {
     const ACTIONS: Action[] = [
       'add',
       'bulkAdd',
+      'bulkDelete',
       'disable',
       'enable',
       'delete',
@@ -65,6 +73,7 @@ export async function POST(request: NextRequest) {
     }
 
     let bulkAddResult: { added: number; skipped: number } | null = null;
+    let bulkDeleteResult: { removed: number; skipped: number } | null = null;
 
     switch (action) {
       case 'add': {
@@ -143,6 +152,39 @@ export async function POST(request: NextRequest) {
         bulkAddResult = { added, skipped };
         break;
       }
+      case 'bulkDelete': {
+        const { keys } = body as { keys?: unknown };
+        if (!Array.isArray(keys) || keys.length === 0) {
+          return NextResponse.json(
+            { error: '缺少待删除的视频源列表' },
+            { status: 400 }
+          );
+        }
+        const targets = new Set(
+          keys.filter(
+            (key): key is string => typeof key === 'string' && key.length > 0
+          )
+        );
+        if (targets.size === 0) {
+          return NextResponse.json(
+            { error: '缺少待删除的视频源列表' },
+            { status: 400 }
+          );
+        }
+        // 示例源（from === 'config'）不允许删除，跳过并计数
+        const removable = adminConfig.SourceConfig.filter(
+          (source) => targets.has(source.key) && source.from !== 'config'
+        );
+        const removableKeys = new Set(removable.map((source) => source.key));
+        adminConfig.SourceConfig = adminConfig.SourceConfig.filter(
+          (source) => !removableKeys.has(source.key)
+        );
+        bulkDeleteResult = {
+          removed: removable.length,
+          skipped: targets.size - removable.length,
+        };
+        break;
+      }
       case 'disable': {
         const { key } = body as { key?: string };
         if (!key)
@@ -215,6 +257,7 @@ export async function POST(request: NextRequest) {
       {
         ok: true,
         ...(bulkAddResult || {}),
+        ...(bulkDeleteResult || {}),
       },
       {
         headers: {

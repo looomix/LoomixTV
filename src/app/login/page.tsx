@@ -5,7 +5,6 @@ export const runtime = 'edge';
 import {
   Eye,
   EyeOff,
-  Hash,
   Loader2,
   LockKeyhole,
   Tv,
@@ -15,7 +14,6 @@ import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
 
-import { getInviteCodeFromSearchParams } from '@/lib/registration/invite-link';
 import { getSafeRedirectPath } from '@/lib/safe-redirect';
 import { buildTvModeHref, isTvMode } from '@/lib/tv-interaction';
 
@@ -59,7 +57,6 @@ function LoginPageClient() {
   const [showPassword, setShowPassword] = useState(false);
   const [username, setUsername] = useState('');
   const [rememberMe, setRememberMe] = useState(false);
-  const [inviteCode, setInviteCode] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -67,17 +64,7 @@ function LoginPageClient() {
   const [enableRegister, setEnableRegister] = useState(false);
   const [turnstileSiteKey, setTurnstileSiteKey] = useState('');
   const [loginTurnstileRequired, setLoginTurnstileRequired] = useState(false);
-  const [registerInviteRequired, setRegisterInviteRequired] = useState(true);
-  const [authMode, setAuthMode] = useState<AuthMode>(() =>
-    getInviteCodeFromSearchParams(searchParams) ? 'register' : 'login'
-  );
-  useEffect(() => {
-    const inviteCodeFromUrl = getInviteCodeFromSearchParams(searchParams);
-    if (inviteCodeFromUrl) {
-      setInviteCode(inviteCodeFromUrl);
-      setAuthMode('register');
-    }
-  }, [searchParams]);
+  const [authMode, setAuthMode] = useState<AuthMode>('login');
 
   // 在客户端挂载后设置配置
   useEffect(() => {
@@ -90,9 +77,6 @@ function LoginPageClient() {
       setTurnstileSiteKey(window.RUNTIME_CONFIG?.TURNSTILE_SITE_KEY || '');
       setLoginTurnstileRequired(
         window.RUNTIME_CONFIG?.LOGIN_TURNSTILE_REQUIRED === true
-      );
-      setRegisterInviteRequired(
-        window.RUNTIME_CONFIG?.REGISTER_INVITE_REQUIRED !== false
       );
     }
   }, []);
@@ -214,10 +198,6 @@ function LoginPageClient() {
   const handleRegister = async () => {
     setError(null);
     if (!password || !username) return;
-    if (registerInviteRequired && !inviteCode.trim()) {
-      setError('请输入邀请码');
-      return;
-    }
     if (turnstileSiteKey && !turnstileToken) {
       setError('请先完成人机验证');
       return;
@@ -231,7 +211,6 @@ function LoginPageClient() {
         body: JSON.stringify({
           username,
           password,
-          inviteCode,
           turnstileToken,
         }),
       });
@@ -485,41 +464,6 @@ function LoginPageClient() {
                   shouldAskUsername &&
                   enableRegister && (
                     <>
-                      {registerInviteRequired && (
-                        <div>
-                          <label
-                            htmlFor='inviteCode'
-                            className='ui-auth-label mb-2 block text-base font-medium'
-                          >
-                            邀请码
-                          </label>
-                          <div className='ui-auth-input-wrap relative'>
-                            <Hash
-                              aria-hidden
-                              className='ui-auth-input-icon pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[rgb(var(--ui-text-muted))]'
-                            />
-                            <input
-                              id='inviteCode'
-                              type='text'
-                              autoComplete='off'
-                              data-tv-focus-key='auth-invite'
-                              aria-invalid={Boolean(error)}
-                              aria-describedby={
-                                error
-                                  ? 'auth-error'
-                                  : tvMode
-                                  ? 'auth-tv-input-hint'
-                                  : undefined
-                              }
-                              className='ui-auth-input ui-input block w-full !pl-12'
-                              placeholder='输入邀请码'
-                              value={inviteCode}
-                              onChange={(e) => setInviteCode(e.target.value)}
-                            />
-                          </div>
-                        </div>
-                      )}
-
                       {turnstileSiteKey ? (
                         <div
                           id='register-turnstile'
@@ -565,8 +509,7 @@ function LoginPageClient() {
                         !username ||
                         loading ||
                         !turnstileSiteKey ||
-                        !turnstileToken ||
-                        (registerInviteRequired && !inviteCode.trim())
+                        !turnstileToken
                       : !password ||
                         loading ||
                         (shouldAskUsername && !username) ||

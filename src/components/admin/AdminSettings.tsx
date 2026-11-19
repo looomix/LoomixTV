@@ -21,13 +21,12 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { ChevronDown, ChevronUp, Copy, GripVertical } from 'lucide-react';
+import { ChevronDown, ChevronUp, GripVertical } from 'lucide-react';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import Swal from 'sweetalert2';
 
 import { AdminConfig, AdminConfigResult } from '@/lib/admin.types';
 import { getRuntimeCurrentUser } from '@/lib/auth';
-import { buildRegistrationInviteLink } from '@/lib/registration/invite-link';
 import { SOURCE_PRESETS } from '@/lib/source-presets';
 import { isTvMode } from '@/lib/tv-interaction';
 import { managementSettingsGroups } from '@/lib/ui/settings';
@@ -39,14 +38,6 @@ function useRuntimeStorageType(): string | null {
     () => () => undefined,
     () => window.RUNTIME_CONFIG?.STORAGE_TYPE ?? null,
     () => null
-  );
-}
-
-function useStableNow(): number {
-  return useSyncExternalStore(
-    () => () => undefined,
-    () => Date.now(),
-    () => 0
   );
 }
 
@@ -135,16 +126,6 @@ interface PlaybackDebugLogEntry {
 interface PlaybackDebugLogResponse {
   enabled: boolean;
   logs: PlaybackDebugLogEntry[];
-}
-
-interface RegistrationInvite {
-  code: string;
-  maxUses: number;
-  usedCount: number;
-  disabled: boolean;
-  expiresAt: number | null;
-  createdAt: number;
-  updatedAt: number;
 }
 
 // 用户配置组件
@@ -645,295 +626,6 @@ const UserConfig = ({ config, role, refreshConfig }: UserConfigProps) => {
             })()}
           </table>
         </div>
-      </div>
-    </div>
-  );
-};
-
-const InviteConfig = () => {
-  const [invites, setInvites] = useState<RegistrationInvite[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [maxUses, setMaxUses] = useState(1);
-  const [validDays, setValidDays] = useState(0);
-  const now = useStableNow();
-
-  const fetchInvites = useCallback(async () => {
-    try {
-      setLoading(true);
-      const response = await fetch('/api/admin/registration-invites');
-      const data = (await response.json().catch(() => ({}))) as {
-        invites?: RegistrationInvite[];
-        error?: string;
-        details?: string;
-      };
-
-      if (!response.ok) {
-        throw new Error(data.details || data.error || '获取邀请码失败');
-      }
-
-      setInvites(data.invites || []);
-    } catch (err) {
-      showError(err instanceof Error ? err.message : '获取邀请码失败');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchInvites();
-  }, [fetchInvites]);
-
-  const formatTime = (value: number | null) => {
-    if (!value) return '长期有效';
-    return new Date(value).toLocaleString('zh-CN', { hour12: false });
-  };
-
-  const handleCreateInvite = async () => {
-    try {
-      setLoading(true);
-      const expiresAt =
-        validDays > 0 ? Date.now() + validDays * 24 * 60 * 60 * 1000 : null;
-      const response = await fetch('/api/admin/registration-invites', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'create',
-          maxUses,
-          expiresAt,
-        }),
-      });
-      const data = (await response.json().catch(() => ({}))) as {
-        invite?: RegistrationInvite;
-        error?: string;
-        details?: string;
-      };
-
-      if (!response.ok) {
-        throw new Error(data.details || data.error || '生成邀请码失败');
-      }
-
-      await fetchInvites();
-      showSuccess(`邀请码已生成：${data.invite?.code || ''}`);
-    } catch (err) {
-      showError(err instanceof Error ? err.message : '生成邀请码失败');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDisableInvite = async (code: string) => {
-    const { isConfirmed } = await Swal.fire({
-      ...adminDialogAppearance(),
-      title: '确认禁用邀请码',
-      text: `邀请码 ${code} 禁用后不能再用于注册。`,
-      icon: 'warning',
-      showCancelButton: true,
-      focusCancel: true,
-      confirmButtonText: '确认',
-      cancelButtonText: '取消',
-    });
-    if (!isConfirmed) return;
-
-    try {
-      setLoading(true);
-      const response = await fetch('/api/admin/registration-invites', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'disable', code }),
-      });
-      const data = (await response.json().catch(() => ({}))) as {
-        error?: string;
-        details?: string;
-      };
-
-      if (!response.ok) {
-        throw new Error(data.details || data.error || '禁用邀请码失败');
-      }
-
-      await fetchInvites();
-      showSuccess('邀请码已禁用');
-    } catch (err) {
-      showError(err instanceof Error ? err.message : '禁用邀请码失败');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleCopyInvite = async (code: string) => {
-    const inviteLink = buildRegistrationInviteLink({
-      code,
-      origin: window.location.origin,
-    });
-
-    await navigator.clipboard.writeText(inviteLink);
-    showSuccess('邀请链接已复制');
-  };
-
-  return (
-    <div className='space-y-5'>
-      <div className='grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3'>
-        <div>
-          <label
-            htmlFor='admin-invite-max-uses'
-            className='mb-2 block text-sm font-medium text-[rgb(var(--ui-text))]'
-          >
-            可使用次数
-          </label>
-          <input
-            type='number'
-            id='admin-invite-max-uses'
-            aria-label='可使用次数'
-            min={1}
-            max={1000}
-            value={maxUses}
-            onChange={(e) =>
-              setMaxUses(
-                Math.min(1000, Math.max(1, Number(e.target.value) || 1))
-              )
-            }
-            className='w-full px-3 py-2 border border-[rgb(var(--ui-border))] rounded-lg bg-[rgb(var(--ui-surface))] text-[rgb(var(--ui-text))]'
-          />
-        </div>
-        <div>
-          <label
-            htmlFor='admin-invite-valid-days'
-            className='mb-2 block text-sm font-medium text-[rgb(var(--ui-text))]'
-          >
-            有效天数
-          </label>
-          <input
-            type='number'
-            id='admin-invite-valid-days'
-            aria-label='有效天数'
-            min={0}
-            max={365}
-            value={validDays}
-            onChange={(e) =>
-              setValidDays(
-                Math.min(365, Math.max(0, Number(e.target.value) || 0))
-              )
-            }
-            className='w-full px-3 py-2 border border-[rgb(var(--ui-border))] rounded-lg bg-[rgb(var(--ui-surface))] text-[rgb(var(--ui-text))]'
-          />
-          <p className='mt-1 text-xs text-[rgb(var(--ui-text-muted))]'>
-            0 表示长期有效
-          </p>
-        </div>
-        <div className='flex items-end gap-2'>
-          <button
-            onClick={handleCreateInvite}
-            disabled={loading}
-            className='ui-primary-button ui-admin-compact'
-          >
-            生成邀请码
-          </button>
-          <button
-            onClick={fetchInvites}
-            disabled={loading}
-            className='ui-secondary-button ui-admin-compact'
-          >
-            刷新
-          </button>
-        </div>
-      </div>
-
-      <div
-        className='ui-admin-table-region border border-[rgb(var(--ui-border))] rounded-lg overflow-x-auto'
-        role='region'
-        aria-label='管理数据表格，可横向滚动'
-        tabIndex={0}
-      >
-        <table className='min-w-full divide-y divide-[rgb(var(--ui-border))]'>
-          <thead className='bg-[rgb(var(--ui-surface))]'>
-            <tr>
-              <th className='px-4 py-3 text-left text-xs font-medium text-[rgb(var(--ui-text-muted))] uppercase tracking-wider'>
-                邀请码
-              </th>
-              <th className='px-4 py-3 text-right text-xs font-medium text-[rgb(var(--ui-text-muted))] uppercase tracking-wider'>
-                使用
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-[rgb(var(--ui-text-muted))] uppercase tracking-wider'>
-                有效期
-              </th>
-              <th className='px-4 py-3 text-left text-xs font-medium text-[rgb(var(--ui-text-muted))] uppercase tracking-wider'>
-                状态
-              </th>
-              <th className='px-4 py-3 text-right text-xs font-medium text-[rgb(var(--ui-text-muted))] uppercase tracking-wider'>
-                操作
-              </th>
-            </tr>
-          </thead>
-          <tbody className='divide-y divide-[rgb(var(--ui-border))]'>
-            {invites.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={5}
-                  className='px-4 py-6 text-center text-sm text-[rgb(var(--ui-text-muted))]'
-                >
-                  暂无邀请码
-                </td>
-              </tr>
-            ) : (
-              invites.map((invite) => {
-                const exhausted = invite.usedCount >= invite.maxUses;
-                const expired =
-                  invite.expiresAt !== null && invite.expiresAt <= now;
-                const active = !invite.disabled && !exhausted && !expired;
-
-                return (
-                  <tr key={invite.code}>
-                    <td className='px-4 py-3 text-sm font-mono text-[rgb(var(--ui-text))]'>
-                      {invite.code}
-                    </td>
-                    <td className='px-4 py-3 text-sm text-right text-[rgb(var(--ui-text))]'>
-                      {invite.usedCount}/{invite.maxUses}
-                    </td>
-                    <td className='px-4 py-3 text-sm text-[rgb(var(--ui-text))]'>
-                      {formatTime(invite.expiresAt)}
-                    </td>
-                    <td className='px-4 py-3 text-sm'>
-                      <span
-                        className={`inline-flex rounded-full px-2 py-1 text-xs ${
-                          active
-                            ? 'bg-[rgb(var(--ui-success)/0.1)] text-[rgb(var(--ui-success))]  '
-                            : 'bg-[rgb(var(--ui-surface))] text-[rgb(var(--ui-text-muted))]  '
-                        }`}
-                      >
-                        {active
-                          ? '可用'
-                          : invite.disabled
-                          ? '已禁用'
-                          : exhausted
-                          ? '已用完'
-                          : '已过期'}
-                      </span>
-                    </td>
-                    <td className='px-4 py-3 text-right'>
-                      <div className='inline-flex gap-2'>
-                        <button
-                          onClick={() => handleCopyInvite(invite.code)}
-                          className='inline-flex items-center gap-1 px-2 py-1 text-xs bg-[rgb(var(--ui-accent))] hover:bg-[rgb(var(--ui-accent))] text-[rgb(var(--ui-on-accent))] rounded-md transition-colors'
-                        >
-                          <Copy className='h-3 w-3' />
-                          复制链接
-                        </button>
-                        {!invite.disabled && (
-                          <button
-                            onClick={() => handleDisableInvite(invite.code)}
-                            disabled={loading}
-                            className='px-2 py-1 text-xs bg-[rgb(var(--ui-critical)/0.12)] hover:bg-[rgb(var(--ui-critical)/0.12)] disabled:bg-[rgb(var(--ui-surface-strong))] text-[rgb(var(--ui-critical))] rounded-md transition-colors'
-                          >
-                            禁用
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
       </div>
     </div>
   );
@@ -1675,8 +1367,11 @@ const VideoSourceConfig = ({
 
       const failed = targets.filter((item) => !collected[item.key]?.ok);
       const okCount = targets.length - failed.length;
+      // 示例源（from === 'config'）随配置内置，不可删除
+      const deletable = failed.filter((item) => item.from !== 'config');
+      const protectedCount = failed.length - deletable.length;
 
-      await Swal.fire({
+      const confirm = await Swal.fire({
         ...adminDialogAppearance(),
         title: '源有效性检测完成',
         width: 720,
@@ -1703,11 +1398,83 @@ const VideoSourceConfig = ({
                   </details>`
                 : ''
             }
+            ${
+              deletable.length > 0
+                ? `<p class="mt-3">是否删除这 ${deletable.length} 个无效视频源？删除后不可恢复。</p>`
+                : ''
+            }
+            ${
+              protectedCount > 0
+                ? `<p class="mt-2 text-sm">其中 ${protectedCount} 个为内置示例源，不支持删除。</p>`
+                : ''
+            }
           </div>
         `,
         icon: failed.length === 0 ? 'success' : 'warning',
-        confirmButtonText: '确定',
+        showCancelButton: deletable.length > 0,
+        confirmButtonText:
+          deletable.length > 0 ? `删除 ${deletable.length} 个无效源` : '确定',
+        cancelButtonText: '保留',
+        focusCancel: true,
+        confirmButtonColor: deletable.length > 0 ? '#ef4444' : undefined,
+        cancelButtonColor: '#6b7280',
       });
+
+      if (!confirm.isConfirmed || deletable.length === 0) {
+        return;
+      }
+
+      const deleteKeys = deletable.map((item) => item.key);
+      Swal.fire({
+        ...adminDialogAppearance(),
+        title: '正在删除无效视频源…',
+        text: `共 ${deleteKeys.length} 个`,
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        showConfirmButton: false,
+        didOpen: () => {
+          Swal.showLoading();
+        },
+      });
+
+      try {
+        const deleteResp = await fetch('/api/admin/source', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'bulkDelete', keys: deleteKeys }),
+        });
+        const deleteData = await deleteResp.json().catch(() => ({}));
+        if (!deleteResp.ok) {
+          throw new Error(deleteData.error || `删除失败: ${deleteResp.status}`);
+        }
+
+        const removed = Number(deleteData.removed ?? deleteKeys.length);
+        const skipped = Number(deleteData.skipped ?? 0);
+
+        setProbeResults((prev) => {
+          const next = { ...prev };
+          deleteKeys.forEach((key) => delete next[key]);
+          return next;
+        });
+        setSelectedSources((prev) => {
+          const next = new Set(prev);
+          deleteKeys.forEach((key) => next.delete(key));
+          return next;
+        });
+        await refreshConfig();
+
+        Swal.close();
+        showSuccess(
+          skipped > 0
+            ? `已删除 ${removed} 个无效视频源，${skipped} 个内置示例源已跳过`
+            : `已删除 ${removed} 个无效视频源`
+        );
+      } catch (deleteErr) {
+        Swal.close();
+        showError(
+          deleteErr instanceof Error ? deleteErr.message : '删除无效视频源失败'
+        );
+      }
     } catch (err) {
       showError(err instanceof Error ? err.message : '源有效性检测失败');
     } finally {
@@ -2744,9 +2511,6 @@ export function AdminSettings({
       content: (
         <UserConfig config={config} role={role} refreshConfig={fetchConfig} />
       ),
-    },
-    inviteConfig: {
-      content: <InviteConfig />,
     },
     playbackDebug: {
       content: <PlaybackDebugLogs />,

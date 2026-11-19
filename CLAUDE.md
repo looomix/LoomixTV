@@ -70,7 +70,7 @@ The `IStorage` interface covers: play records, favorites, users (register/verify
 
 ### D1 database abstraction (`src/lib/d1.ts`)
 
-`getD1Database()` retrieves a D1 instance from environment bindings (Cloudflare Pages) or `process.env`. The `D1DatabaseLike` / `D1PreparedStatementLike` interfaces abstract D1 operations (`prepare`, `bind`, `all`, `first`, `run`). Used by `D1Storage` for the main DB and by the registration invite API for quota tracking.
+`getD1Database()` retrieves a D1 instance from environment bindings (Cloudflare Pages) or `process.env`. The `D1DatabaseLike` / `D1PreparedStatementLike` interfaces abstract D1 operations (`prepare`, `bind`, `all`, `first`, `run`). Used by `D1Storage` for the main DB and by the registration audit API.
 
 ### Config flow
 
@@ -100,8 +100,6 @@ config.json  →  scripts/convert-config.js  →  src/lib/runtime.ts (auto-gener
 
 **Turnstile verification** (`src/lib/turnstile.ts`): `verifyTurnstileToken()` validates Cloudflare Turnstile tokens for login/register endpoints. Controlled by `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` env vars and `LOGIN_TURNSTILE_REQUIRED` config.
 
-**Registration invite system** (`/api/admin/registration-invites`): When `REGISTER_INVITE_REQUIRED=true`, registration requires a valid invite code. Invites are stored in D1 and managed by admins. Used alongside Turnstile for bot protection.
-
 ### API routes (App Router handlers in `src/app/api/`)
 
 | Route | Purpose |
@@ -129,7 +127,6 @@ config.json  →  scripts/convert-config.js  →  src/lib/runtime.ts (auto-gener
 | `/api/admin/site` | Site settings management |
 | `/api/admin/source` | Source management |
 | `/api/admin/user` | User management |
-| `/api/admin/registration-invites` | Registration invite code management |
 | `/api/admin/reset` | Reset config to defaults |
 | `/api/douban` | Douban integration proxy |
 | `/api/douban/categories` | Douban category listing |
@@ -144,7 +141,7 @@ config.json  →  scripts/convert-config.js  →  src/lib/runtime.ts (auto-gener
 - `/tvbox` — TVBox config interface
 - `/tvbox-debug` — TVBox debugging page
 - `/config` — Configuration viewer
-- `/admin` — Admin panel (site config, source management, user management, invites)
+- `/admin` — Admin panel (site config, source management, user management)
 - `/login` — Login page
 - `/warning` — Shown when no PASSWORD is set
 
@@ -193,4 +190,4 @@ Jest 27 with `next/jest`, `@testing-library/react`, and `jest-environment-jsdom`
 
 ## Environment variables
 
-See README for the full table. Key ones: `PASSWORD` (required), `USERNAME`, `NEXT_PUBLIC_STORAGE_TYPE`, `REDIS_URL`, `NEXT_PUBLIC_IMAGE_PROXY`, `NEXT_PUBLIC_DOUBAN_PROXY`, `NEXT_PUBLIC_ENABLE_REGISTER`, `NEXT_PUBLIC_SEARCH_MAX_PAGE`, `SITE_NAME`, `ANNOUNCEMENT`, `DOCKER_ENV`, `AUTH_SIGNING_SECRET`, `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY`, `LOGIN_TURNSTILE_REQUIRED`, `REGISTER_INVITE_REQUIRED`, `NEXT_PUBLIC_SOURCE_RANKING_ENABLED`.
+See README for the full table. Key ones: `PASSWORD` (required), `USERNAME`, `NEXT_PUBLIC_STORAGE_TYPE`, `REDIS_URL`, `NEXT_PUBLIC_IMAGE_PROXY`, `NEXT_PUBLIC_DOUBAN_PROXY`, `NEXT_PUBLIC_ENABLE_REGISTER`, `NEXT_PUBLIC_SEARCH_MAX_PAGE`, `SITE_NAME`, `ANNOUNCEMENT`, `DOCKER_ENV`, `AUTH_SIGNING_SECRET`, `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY`, `LOGIN_TURNSTILE_REQUIRED`, `NEXT_PUBLIC_SOURCE_RANKING_ENABLED`.
