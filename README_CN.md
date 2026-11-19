@@ -63,19 +63,6 @@
 - **深色模式** &mdash; 明暗主题切换
 - **管理面板** &mdash; 源管理、用户管理、站点配置
 
-## 截图
-
-<div align="center">
-  <img src="ui/UI_1.0_web.png" alt="Web 界面" width="800" />
-  <p><em>Web 界面</em></p>
-
-  <img src="ui/UI_1.0_APP.png" alt="App 界面" width="800" />
-  <p><em>移动端界面</em></p>
-
-  <img src="ui/UI_state_design.png" alt="状态设计" width="800" />
-  <p><em>状态设计</em></p>
-</div>
-
 ## 技术栈
 
 | 分类      | 技术依赖                                                   |
@@ -421,6 +408,7 @@ specs/
 - [ts-nextjs-tailwind-starter](https://github.com/theodorusclarence/ts-nextjs-tailwind-starter) &mdash; 初始脚手架
 - [LibreTV](https://github.com/LibreSpark/LibreTV) &mdash; 灵感来源
 - [LunaTV (MoonTV)](https://github.com/MoonTechLab/LunaTV) &mdash; 原始项目与社区
+- [KatelyaTVLocal](https://github.com/xiqiuqiu/KatelyaTVLocal) &mdash; 学习来源
 - [ArtPlayer](https://github.com/zhw2590582/ArtPlayer) &mdash; Web 视频播放器
 - [HLS.js](https://github.com/video-dev/hls.js) &mdash; 浏览器端 HLS 播放
 - 所有提供免费视频 API 的贡献者

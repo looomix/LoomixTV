@@ -63,19 +63,6 @@ This project evolved from MoonTV as a community continuation. Original authors a
 - **Dark mode** &mdash; light/dark theme toggle
 - **Admin panel** &mdash; source management, user management, site config
 
-## Screenshots
-
-<div align="center">
-  <img src="ui/UI_1.0_web.png" alt="Web UI" width="800" />
-  <p><em>Web Interface</em></p>
-
-  <img src="ui/UI_1.0_APP.png" alt="App UI" width="800" />
-  <p><em>Mobile App Interface</em></p>
-
-  <img src="ui/UI_state_design.png" alt="State Design" width="800" />
-  <p><em>State Design</em></p>
-</div>
-
 ## Tech Stack
 
 | Category   | Dependencies                                               |
@@ -421,6 +408,7 @@ This project is for learning and personal use. Users are responsible for complyi
 - [ts-nextjs-tailwind-starter](https://github.com/theodorusclarence/ts-nextjs-tailwind-starter) &mdash; original scaffold
 - [LibreTV](https://github.com/LibreSpark/LibreTV) &mdash; inspiration
 - [LunaTV (MoonTV)](https://github.com/MoonTechLab/LunaTV) &mdash; original project and community
+- [KatelyaTVLocal](https://github.com/xiqiuqiu/KatelyaTVLocal) &mdash; learning reference
 - [ArtPlayer](https://github.com/zhw2590582/ArtPlayer) &mdash; web video player
 - [HLS.js](https://github.com/video-dev/hls.js) &mdash; HLS playback in browsers
 - All providers of free video APIs
