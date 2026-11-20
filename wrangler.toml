@@ -20,7 +20,7 @@ pages_build_output_dir = ".vercel/output/static"
 [[d1_databases]]
 binding = "DB" # 固定为 DB，代码按 env.DB 读取，不要改名
 database_name = "loomix-local" # ← 换成 wrangler d1 create 输出的 database_name
-database_id = "e3fd68ad-ab9d-4857-a20d-a09c186c0ec2" # ← 换成同一个库的 database_id
+database_id = "dbbd352b-ee52-43b5-91e8-d86f9798e76d" # ← 换成同一个库的 database_id
 migrations_dir = "migrations"
 
 [vars]
