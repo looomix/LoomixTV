@@ -9,7 +9,7 @@ pages_build_output_dir = ".vercel/output/static"
 [[d1_databases]]
 binding = "DB"
 database_name = "loomix-local"
-database_id = "e3fd68ad-ab9d-4857-a20d-a09c186c0ec2"
+database_id = "dbbd352b-ee52-43b5-91e8-d86f9798e76d"
 migrations_dir = "migrations"
 
 [vars]
