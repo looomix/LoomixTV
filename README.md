@@ -233,76 +233,67 @@ docker compose pull && docker compose up -d
 
 ---
 
-### Cloudflare Pages（D1 多用户）
+### Cloudflare Pages（网页端部署，D1 多用户）
 
-> **顺序很重要：先建 D1 库 → 把库名和 ID 写进 `wrangler.toml` → 核对一致 → 最后才部署。**
-> 反过来「先部署、后补绑定」，运行时会报 `no such table`、`D1 binding not found` 之类的错误，而且此时项目已经在跑，排查成本更高。
+> **顺序很重要：先建 D1 库 → 建表 → 把库名和 ID 填进 `wrangler.toml` → 核对一致 → 最后才在 Pages 里连 Git 部署。**
+> 反过来「先部署、后补绑定」，运行时会报 `no such table`、`D1 binding not found`，而且项目已经在跑，排查成本更高。
 
-前置：Cloudflare 账号、Node.js 20、pnpm，执行一次 `npx wrangler login`。
+全程在 Cloudflare 网页控制台操作，不需要装 wrangler。
 
-#### 1. 创建 D1 库
+#### 1. 建 D1 库
 
-```bash
-npx wrangler d1 create loomix
-```
+**Storage & Databases → D1 SQL Database → Create**，名称填 `loomix`，创建后复制详情页的 **Database ID**。
 
-记下输出里的 `database_name` 和 `database_id`。也可在控制台 **Storage & Databases → D1 → Create** 创建后复制 **Database ID**。
+#### 2. 建表
 
-#### 2. 写进 `wrangler.toml`
+进入刚建的库 → **Console** → 把 [`docs/d1-schema.sql`](docs/d1-schema.sql) 全文复制进去 → **Execute**。
+
+执行完左侧表列表应出现 `users`、`favorites`、`play_records`、`admin_config` 等表。
+
+#### 3. 填进 `wrangler.toml`
+
+在 GitHub 网页打开 `wrangler.toml` → 铅笔图标编辑，只改这两行后提交：
 
 ```toml
-name = "loomix-b3u"                    # Pages 项目名
-compatibility_date = "2026-05-11"
-compatibility_flags = ["nodejs_compat"]
-pages_build_output_dir = ".vercel/output/static"
-
-[[d1_databases]]
-binding = "DB"                         # 代码固定用 DB，不要改
 database_name = "loomix"               # ← 第 1 步的库名
 database_id = "xxxxxxxx-xxxx-xxxx-..." # ← 第 1 步的 ID
-migrations_dir = "migrations"
-
-[vars]
-NEXT_PUBLIC_STORAGE_TYPE = "d1"        # 不改会退回 localstorage 单用户模式
-USERNAME = "admin"
 ```
 
-#### 3. 核对
+> 仓库里的 `wrangler.toml` 带 `pages_build_output_dir`，网页端部署时它以**唯一配置来源**生效：D1 绑定、`[vars]` 都从文件读，网页里同名项是只读的。所以库名和 ID 必须写进文件，而不是在网页里点绑定。
 
-```bash
-npx wrangler d1 list
-```
+#### 4. 连 Git 建 Pages 项目
 
-`database_name`、`database_id` 与列表里**同一个库**完全一致再继续。
+**Workers & Pages → Create → Pages → Connect to Git**，选仓库和分支，构建设置：
 
-#### 4. 建表
+| 设置项       | 值                                 |
+| ------------ | ---------------------------------- |
+| 框架预设     | `Next.js`                          |
+| 构建命令     | `pnpm install && pnpm pages:build` |
+| 构建输出目录 | `.vercel/output/static`            |
+| 根目录       | 留空（仓库根）                     |
 
-```bash
-npx wrangler d1 migrations apply loomix --remote
-```
+#### 5. 加环境变量与密钥
 
-#### 5. 配置密钥
+**Settings → Variables and Secrets**，Production 和 Preview 各加一遍：
 
-```bash
-npx wrangler pages secret put PASSWORD --project-name loomix-b3u
-npx wrangler pages secret put AUTH_SIGNING_SECRET --project-name loomix-b3u
-```
+| 变量                  | 类型 | 值                  |
+| --------------------- | ---- | ------------------- |
+| `NODE_VERSION`        | 明文 | `20`                |
+| `PASSWORD`            | 加密 | 你的站点访问密码    |
+| `AUTH_SIGNING_SECRET` | 加密 | 32 位以上随机字符串 |
 
-#### 6. 构建部署
+`NEXT_PUBLIC_STORAGE_TYPE=d1` 和 `USERNAME` 已在 `wrangler.toml` 的 `[vars]` 里，不用重复添加。
 
-```bash
-pnpm install
-pnpm pages:build
-pnpm cf:pages:deploy
-```
+#### 6. 部署
 
-> 用控制台 Git 集成部署时：构建命令 `pnpm install && pnpm pages:build`，输出目录 `.vercel/output/static`，Node 20，并**必须**在 Settings → Bindings 手工加 D1 绑定（变量名 `DB`）。这套配置与 `wrangler.toml` 互不相通，两边要同步。
+点 **Save and Deploy**，等首次构建完成（约 3–5 分钟），拿到 `https://<项目名>.pages.dev`。
 
 #### 7. 验证
 
-访问 `/api/server-config`，确认 `STORAGE_TYPE` 为 `d1`；在 `/login` 注册一个账号，数据能落库即成功。
+- 打开 `/api/server-config`，确认 `STORAGE_TYPE` 是 `d1`
+- 在 `/login` 注册一个账号，再到 D1 Console 执行 `select * from users;`，有记录即成功
 
-常见报错：`no such table` → 第 4 步没执行或执行到了别的库；`reading 'prepare'` → `binding` 不是 `DB`；登录立刻失败 → 第 5 步密钥没设。
+常见报错：`no such table` → 第 2 步没执行或执行到了别的库；`reading 'prepare'` → `database_id` 填错；登录立刻失败 → 第 5 步密钥没加。
 
 ---
 

@@ -233,76 +233,67 @@ docker compose pull && docker compose up -d
 
 ---
 
-### Cloudflare Pages (D1, multi-user)
+### Cloudflare Pages (deploy from the dashboard, D1, multi-user)
 
-> **Order matters: create the D1 database → put its name and ID into `wrangler.toml` → verify they match → only then deploy.**
-> Deploying first and binding later leads to runtime errors like `no such table` or `D1 binding not found`, on a project that is already live.
+> **Order matters: create the D1 database → create the tables → put its name and ID into `wrangler.toml` → verify they match → only then connect the repo in Pages.**
+> Deploying first and binding later leads to `no such table` or `D1 binding not found` errors on a project that is already live.
 
-Prerequisites: a Cloudflare account, Node.js 20, pnpm, and one `npx wrangler login` run.
+Everything below happens in the Cloudflare dashboard; wrangler does not need to be installed.
 
 #### 1. Create the D1 database
 
-```bash
-npx wrangler d1 create loomix
-```
+**Storage & Databases → D1 SQL Database → Create**, name it `loomix`, then copy the **Database ID** from its detail page.
 
-Note the `database_name` and `database_id` from the output. You can also create it in the dashboard under **Storage & Databases → D1 → Create** and copy the **Database ID**.
+#### 2. Create the tables
 
-#### 2. Write them into `wrangler.toml`
+Open the new database → **Console** → paste the entire [`docs/d1-schema.sql`](docs/d1-schema.sql) → **Execute**.
+
+Afterwards the table list should include `users`, `favorites`, `play_records`, `admin_config`.
+
+#### 3. Fill in `wrangler.toml`
+
+Edit `wrangler.toml` on GitHub (pencil icon) and change only these two lines:
 
 ```toml
-name = "loomix-b3u"                    # Pages project name
-compatibility_date = "2026-05-11"
-compatibility_flags = ["nodejs_compat"]
-pages_build_output_dir = ".vercel/output/static"
-
-[[d1_databases]]
-binding = "DB"                         # code always uses DB, do not change
 database_name = "loomix"               # ← name from step 1
 database_id = "xxxxxxxx-xxxx-xxxx-..." # ← ID from step 1
-migrations_dir = "migrations"
-
-[vars]
-NEXT_PUBLIC_STORAGE_TYPE = "d1"        # otherwise it falls back to localstorage
-USERNAME = "admin"
 ```
 
-#### 3. Verify
+> `wrangler.toml` contains `pages_build_output_dir`, so a dashboard deploy treats it as the **single source of truth**: the D1 binding and `[vars]` are read from the file, and the matching dashboard fields become read-only. That is why the name and ID go in the file instead of a dashboard binding.
 
-```bash
-npx wrangler d1 list
-```
+#### 4. Create the Pages project from Git
 
-`database_name` and `database_id` must match the **same** database in that list before you continue.
+**Workers & Pages → Create → Pages → Connect to Git**, pick the repo and branch, then set:
 
-#### 4. Create the schema
+| Setting                | Value                              |
+| ---------------------- | ---------------------------------- |
+| Framework preset       | `Next.js`                          |
+| Build command          | `pnpm install && pnpm pages:build` |
+| Build output directory | `.vercel/output/static`            |
+| Root directory         | leave empty (repo root)            |
 
-```bash
-npx wrangler d1 migrations apply loomix --remote
-```
+#### 5. Add variables and secrets
 
-#### 5. Configure secrets
+**Settings → Variables and Secrets**, add to both Production and Preview:
 
-```bash
-npx wrangler pages secret put PASSWORD --project-name loomix-b3u
-npx wrangler pages secret put AUTH_SIGNING_SECRET --project-name loomix-b3u
-```
+| Variable              | Type   | Value                    |
+| --------------------- | ------ | ------------------------ |
+| `NODE_VERSION`        | Plain  | `20`                     |
+| `PASSWORD`            | Secret | your site password       |
+| `AUTH_SIGNING_SECRET` | Secret | random string, 32+ chars |
 
-#### 6. Build and deploy
+`NEXT_PUBLIC_STORAGE_TYPE=d1` and `USERNAME` already live in `[vars]` inside `wrangler.toml`; do not add them again.
 
-```bash
-pnpm install
-pnpm pages:build
-pnpm cf:pages:deploy
-```
+#### 6. Deploy
 
-> With the dashboard Git integration: build command `pnpm install && pnpm pages:build`, output directory `.vercel/output/static`, Node 20, and you **must** add the D1 binding manually under Settings → Bindings (variable name `DB`). That config is separate from `wrangler.toml`; keep both in sync.
+Click **Save and Deploy** and wait for the first build (about 3–5 minutes), then open `https://<project>.pages.dev`.
 
 #### 7. Verify
 
-Open `/api/server-config` and confirm `STORAGE_TYPE` is `d1`; register an account at `/login` — if the row lands in D1, you are done.
+- Open `/api/server-config` and confirm `STORAGE_TYPE` is `d1`
+- Register an account at `/login`, then run `select * from users;` in the D1 Console — a row means success
 
-Common errors: `no such table` → step 4 skipped or run against another database; `reading 'prepare'` → `binding` is not `DB`; login fails instantly → secrets from step 5 are missing.
+Common errors: `no such table` → step 2 skipped or run against another database; `reading 'prepare'` → wrong `database_id`; login fails instantly → secrets from step 5 are missing.
 
 ---
 

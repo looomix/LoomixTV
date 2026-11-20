@@ -1,15 +1,19 @@
 # ---------------------------------------------------------------------------
-# Cloudflare Pages 部署配置
+# Cloudflare Pages 部署配置（网页端部署）
 #
-# 部署前必须按顺序完成（顺序不能反）：
-#   1) npx wrangler d1 create <库名>              # 先建库，拿到 database_name / database_id
-#   2) 把库名与 ID 填到下面的 [[d1_databases]]     # 两者必须来自同一个库
-#   3) npx wrangler d1 list                       # 核对与本文件完全一致
-#   4) npx wrangler d1 migrations apply <库名> --remote
-#   5) npx wrangler pages secret put PASSWORD --project-name <上面的 name>
-#   6) pnpm pages:build && npx wrangler pages deploy .vercel/output/static
+# 顺序不能反：
+#   1) 控制台 Storage & Databases → D1 建库，复制 database_name / database_id
+#   2) 进库的 Console 执行 docs/d1-schema.sql 建表
+#   3) 把库名与 ID 填到下面的 [[d1_databases]]，两者必须来自同一个库
+#   4) Pages 连 Git 部署，环境变量加 NODE_VERSION / PASSWORD / AUTH_SIGNING_SECRET
 #
-# 完整步骤见 README「Cloudflare Pages（D1 多用户）」
+# 本文件带 pages_build_output_dir，网页端部署时它是唯一配置来源：
+# D1 绑定和 [vars] 都从这里读，网页里的同名设置只读。
+#
+# 命令行部署（可选，不走网页时用）：
+#   pnpm pages:build && npx wrangler pages deploy .vercel/output/static
+#
+# 完整步骤见 README「Cloudflare Pages（网页端部署，D1 多用户）」
 # ---------------------------------------------------------------------------
 
 name = "loomix-b3u" # 必须与 Cloudflare Pages 项目名一致
@@ -19,8 +23,8 @@ pages_build_output_dir = ".vercel/output/static"
 
 [[d1_databases]]
 binding = "DB" # 固定为 DB，代码按 env.DB 读取，不要改名
-database_name = "loomix-local" # ← 换成 wrangler d1 create 输出的 database_name
-database_id = "dbbd352b-ee52-43b5-91e8-d86f9798e76d" # ← 换成同一个库的 database_id
+database_name = "loomix-local" # ← 换成 D1 控制台里的库名
+database_id = "dbbd352b-ee52-43b5-91e8-d86f9798e76d" # ← 换成同一个库的 Database ID
 migrations_dir = "migrations"
 
 [vars]
