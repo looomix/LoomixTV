@@ -206,12 +206,30 @@ docker compose pull && docker compose up -d
 
 ### Vercel
 
-1. Fork 本仓库到 GitHub
-2. 在 Vercel 中导入 Fork 的仓库
-3. 添加环境变量：`PASSWORD` = 你的密码
-4. 部署
+1. Fork 本仓库
+2. Vercel → **Add New → Project** → 导入这个仓库
+3. 构建设置保持默认，只确认这几项：
 
-> Vercel 部署不支持多用户。数据存储在浏览器 localStorage 中。
+| 设置项           | 值             |
+| ---------------- | -------------- |
+| Framework Preset | `Next.js`      |
+| Root Directory   | `./`           |
+| Install Command  | `pnpm install` |
+| Build Command    | `pnpm build`   |
+| Output Directory | `.next`        |
+| Node.js Version  | `20.x`         |
+
+4. **Environment Variables** 添加：
+
+| 变量           | 值                   | 必填 |
+| -------------- | -------------------- | ---- |
+| `PASSWORD`     | 你的站点访问密码     | ✅   |
+| `SITE_NAME`    | 站点名称，`LoomixTV` | 否   |
+| `ANNOUNCEMENT` | 公告横幅文字         | 否   |
+
+5. 点 **Deploy**，完成后访问 `https://<项目名>.vercel.app`，输入 `PASSWORD` 登录
+
+> Vercel 没有 D1 绑定，存储固定为 `localstorage`：单用户、数据在浏览器里，换设备或清缓存即丢失。
 
 ---
 
@@ -220,125 +238,71 @@ docker compose pull && docker compose up -d
 > **顺序很重要：先建 D1 库 → 把库名和 ID 写进 `wrangler.toml` → 核对一致 → 最后才部署。**
 > 反过来「先部署、后补绑定」，运行时会报 `no such table`、`D1 binding not found` 之类的错误，而且此时项目已经在跑，排查成本更高。
 
-**前置条件**
+前置：Cloudflare 账号、Node.js 20、pnpm，执行一次 `npx wrangler login`。
 
-- Cloudflare 账号（已开通 Workers & Pages）
-- Node.js 18+（仓库 `.nvmrc` 为 20）
-- pnpm（`npm i -g pnpm`）
-- 已登录 wrangler：`npx wrangler login`
-
-#### 第 1 步：创建 D1 数据库
+#### 1. 创建 D1 库
 
 ```bash
 npx wrangler d1 create loomix
 ```
 
-输出里这一段就是后面要用的两个值，先记下来：
+记下输出里的 `database_name` 和 `database_id`。也可在控制台 **Storage & Databases → D1 → Create** 创建后复制 **Database ID**。
+
+#### 2. 写进 `wrangler.toml`
 
 ```toml
-[[d1_databases]]
-binding = "DB"
-database_name = "loomix"
-database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-```
-
-也可以走控制台：**Storage & Databases → D1 SQL Database → Create**，库名自己起（例如 `loomix`），创建后在详情页复制 **Database ID**。
-
-#### 第 2 步：把库名和 ID 写进 `wrangler.toml`
-
-编辑仓库根目录的 `wrangler.toml`，让 `database_name`、`database_id` 与第 1 步创建的库**完全一致**：
-
-```toml
-name = "loomix-b3u"                       # Pages 项目名，必须与实际项目一致
+name = "loomix-b3u"                    # Pages 项目名
 compatibility_date = "2026-05-11"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = ".vercel/output/static"
 
 [[d1_databases]]
-binding = "DB"                            # 代码里固定使用 DB，不要改
-database_name = "loomix"                  # ← 第 1 步的 database_name
-database_id = "xxxxxxxx-xxxx-xxxx-..."    # ← 第 1 步的 database_id
+binding = "DB"                         # 代码固定用 DB，不要改
+database_name = "loomix"               # ← 第 1 步的库名
+database_id = "xxxxxxxx-xxxx-xxxx-..." # ← 第 1 步的 ID
 migrations_dir = "migrations"
 
 [vars]
-NEXT_PUBLIC_STORAGE_TYPE = "d1"           # 不改会退回 localStorage 单用户模式
+NEXT_PUBLIC_STORAGE_TYPE = "d1"        # 不改会退回 localstorage 单用户模式
 USERNAME = "admin"
 ```
 
-#### 第 3 步：核对一致，再动手部署
+#### 3. 核对
 
 ```bash
-npx wrangler d1 list        # 看真实存在的库名与 UUID
-npx wrangler whoami         # 确认登录的是目标账号
+npx wrangler d1 list
 ```
 
-逐项核对，有一项对不上就先改文件，不要部署：
+`database_name`、`database_id` 与列表里**同一个库**完全一致再继续。
 
-| 检查项                | 必须一致的地方                                 |
-| --------------------- | ---------------------------------------------- |
-| `database_name`       | 与 `wrangler d1 list` 里同一行的 Name 完全相同 |
-| `database_id`         | 与同一个库的 UUID 完全相同（不要混用两个库）   |
-| `binding`             | 固定 `DB`，与代码中的 `env.DB` 对应            |
-| `name`                | 与 Cloudflare Pages 项目名一致                 |
-| `compatibility_flags` | 必须包含 `nodejs_compat`                       |
-
-#### 第 4 步：初始化表结构
+#### 4. 建表
 
 ```bash
 npx wrangler d1 migrations apply loomix --remote
 ```
 
-- 全新库也可以直接在 D1 控制台的 Console 里粘贴 [D1 初始化 SQL](specs/notes/2026-01-01-d1-initialization.md) 后执行。
-- 已有库只跑增量迁移，清单见 [D1 迁移指南](specs/notes/2026-05-09-d1-migration.md)。
-- `--local` 只作用于本地模拟库，线上必须带 `--remote`。
-
-#### 第 5 步：配置密钥与变量
-
-`NEXT_PUBLIC_STORAGE_TYPE`、`USERNAME` 写在 `wrangler.toml` 的 `[vars]`；密码和签名密钥用 secret，不要提交进仓库：
+#### 5. 配置密钥
 
 ```bash
 npx wrangler pages secret put PASSWORD --project-name loomix-b3u
 npx wrangler pages secret put AUTH_SIGNING_SECRET --project-name loomix-b3u
 ```
 
-`AUTH_SIGNING_SECRET` 可用 `openssl rand -base64 32` 生成。`--project-name` 要与第 2 步的 `name` 保持一致。
-
-#### 第 6 步：构建并部署
+#### 6. 构建部署
 
 ```bash
 pnpm install
-pnpm pages:build            # 产物在 .vercel/output/static
-pnpm cf:pages:deploy        # 等价于 npx wrangler pages deploy .vercel/output/static
+pnpm pages:build
+pnpm cf:pages:deploy
 ```
 
-`cf:pages:deploy` 以 `wrangler.toml` 里的 `name` 作为项目名，首次部署会自动创建 Pages 项目。
+> 用控制台 Git 集成部署时：构建命令 `pnpm install && pnpm pages:build`，输出目录 `.vercel/output/static`，Node 20，并**必须**在 Settings → Bindings 手工加 D1 绑定（变量名 `DB`）。这套配置与 `wrangler.toml` 互不相通，两边要同步。
 
-> 如果你更习惯控制台的 Git 集成（Workers & Pages → Create → Pages → 连接 Git）：
-> 构建命令填 `pnpm install && pnpm pages:build`，输出目录 `.vercel/output/static`，Node 版本选 20，
-> 并且**必须**在 Settings → Bindings 里手工添加 D1 绑定（变量名 `DB`、选中第 1 步创建的库）。
-> 这是与 `wrangler.toml` 相互独立的另一套配置，任何一边改动，另一边都要同步。
+#### 7. 验证
 
-#### 第 7 步：部署后验证
+访问 `/api/server-config`，确认 `STORAGE_TYPE` 为 `d1`；在 `/login` 注册一个账号，数据能落库即成功。
 
-```bash
-npx wrangler pages deployment list
-npx wrangler d1 execute loomix --remote --command "select name from sqlite_master where type='table'"
-```
-
-- 访问 `https://<项目名>.pages.dev/api/server-config`，确认 `STORAGE_TYPE` 为 `d1`
-- 打开 `/login` 注册一个账号，再查 `users` 表确认数据写入成功
-- 页面打不开或 500：先看 `npx wrangler pages deployment tail` 的输出
-
-#### 常见错误对照
-
-| 现象                                                      | 原因                                           | 处理                          |
-| --------------------------------------------------------- | ---------------------------------------------- | ----------------------------- |
-| `D1_ERROR: no such table: users`                          | 迁移没执行，或执行到了另一个库                 | 第 4 步，并复核第 3 步        |
-| `Cannot read properties of undefined (reading 'prepare')` | `binding` 不是 `DB`，或 Git 集成部署时漏加绑定 | 第 2、3 步与第 6 步绑定说明   |
-| 部署提示 `database_id` 无效 / 找不到库                    | 库名与 ID 不匹配，或跨账号引用                 | 重新 `wrangler d1 list` 取值  |
-| 构建成功但页面 500，日志提示 `nodejs_compat`              | 兼容性标志缺失                                 | 在 `compatibility_flags` 补回 |
-| 页面能开，但登录立刻失败                                  | 未设置 `PASSWORD` / `AUTH_SIGNING_SECRET`      | 第 5 步                       |
-| 注册后数据不进 D1                                         | `NEXT_PUBLIC_STORAGE_TYPE` 不是 `d1`           | 改 `[vars]` 后重新构建部署    |
+常见报错：`no such table` → 第 4 步没执行或执行到了别的库；`reading 'prepare'` → `binding` 不是 `DB`；登录立刻失败 → 第 5 步密钥没设。
 
 ---
 
