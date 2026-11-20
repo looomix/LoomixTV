@@ -1,15 +1,26 @@
-name = "loomix"
+# ---------------------------------------------------------------------------
+# Cloudflare Pages 部署配置
+#
+# 部署前必须按顺序完成（顺序不能反）：
+#   1) npx wrangler d1 create <库名>              # 先建库，拿到 database_name / database_id
+#   2) 把库名与 ID 填到下面的 [[d1_databases]]     # 两者必须来自同一个库
+#   3) npx wrangler d1 list                       # 核对与本文件完全一致
+#   4) npx wrangler d1 migrations apply <库名> --remote
+#   5) npx wrangler pages secret put PASSWORD --project-name <上面的 name>
+#   6) pnpm pages:build && npx wrangler pages deploy .vercel/output/static
+#
+# 完整步骤见 README「Cloudflare Pages（D1 多用户）」
+# ---------------------------------------------------------------------------
+
+name = "loomix-b3u" # 必须与 Cloudflare Pages 项目名一致
 compatibility_date = "2026-05-11"
 compatibility_flags = ["nodejs_compat"]
 pages_build_output_dir = ".vercel/output/static"
 
-# 这个文件只提供 D1 和 Cron 的最小模板。
-# 真正启用前，请把下面的数据库名、数据库 ID 和 Cron 时间改成你自己的值。
-
 [[d1_databases]]
-binding = "DB"
-database_name = "loomix-local"
-database_id = "dbbd352b-ee52-43b5-91e8-d86f9798e76d"
+binding = "DB" # 固定为 DB，代码按 env.DB 读取，不要改名
+database_name = "loomix-local" # ← 换成 wrangler d1 create 输出的 database_name
+database_id = "e3fd68ad-ab9d-4857-a20d-a09c186c0ec2" # ← 换成同一个库的 database_id
 migrations_dir = "migrations"
 
 [vars]
