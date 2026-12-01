@@ -1349,80 +1349,6 @@ export function clearUserCache(): void {
   }
 }
 
-/**
- * 手动刷新所有缓存数据
- * 强制从服务器重新获取数据并更新缓存
- */
-export async function refreshAllCache(): Promise<void> {
-  if (STORAGE_TYPE === 'localstorage') return;
-
-  try {
-    // 并行刷新所有数据
-    const [playRecords, favorites, searchHistory] = await Promise.allSettled([
-      fetchFromApi<Record<string, PlayRecord>>(`/api/playrecords`),
-      fetchFromApi<Record<string, Favorite>>(`/api/favorites`),
-      fetchFromApi<string[]>(`/api/searchhistory`),
-    ]);
-
-    if (playRecords.status === 'fulfilled') {
-      cacheManager.cachePlayRecords(playRecords.value);
-      window.dispatchEvent(
-        new CustomEvent('playRecordsUpdated', {
-          detail: playRecords.value,
-        })
-      );
-    }
-
-    if (favorites.status === 'fulfilled') {
-      cacheManager.cacheFavorites(favorites.value);
-      window.dispatchEvent(
-        new CustomEvent('favoritesUpdated', {
-          detail: favorites.value,
-        })
-      );
-    }
-
-    if (searchHistory.status === 'fulfilled') {
-      cacheManager.cacheSearchHistory(searchHistory.value);
-      window.dispatchEvent(
-        new CustomEvent('searchHistoryUpdated', {
-          detail: searchHistory.value,
-        })
-      );
-    }
-  } catch (err) {
-    console.error('刷新缓存失败:', err);
-  }
-}
-
-/**
- * 获取缓存状态信息
- * 用于调试和监控缓存健康状态
- */
-export function getCacheStatus(): {
-  hasPlayRecords: boolean;
-  hasFavorites: boolean;
-  hasSearchHistory: boolean;
-  username: string | null;
-} {
-  if (STORAGE_TYPE === 'localstorage') {
-    return {
-      hasPlayRecords: false,
-      hasFavorites: false,
-      hasSearchHistory: false,
-      username: null,
-    };
-  }
-
-  const authInfo = getRuntimeCurrentUser();
-  return {
-    hasPlayRecords: !!cacheManager.getCachedPlayRecords(),
-    hasFavorites: !!cacheManager.getCachedFavorites(),
-    hasSearchHistory: !!cacheManager.getCachedSearchHistory(),
-    username: authInfo?.username || null,
-  };
-}
-
 // ---------------- React Hook 辅助类型 ----------------
 
 export type CacheUpdateEvent =
@@ -1458,25 +1384,6 @@ export function subscribeToDataUpdates<T>(
   return () => {
     window.removeEventListener(eventType, handleUpdate as EventListener);
   };
-}
-
-/**
- * 预加载所有用户数据到缓存
- * 适合在应用启动时调用，提升后续访问速度
- */
-export async function preloadUserData(): Promise<void> {
-  if (STORAGE_TYPE === 'localstorage') return;
-
-  // 检查是否已有有效缓存，避免重复请求
-  const status = getCacheStatus();
-  if (status.hasPlayRecords && status.hasFavorites && status.hasSearchHistory) {
-    return;
-  }
-
-  // 后台静默预加载，不阻塞界面
-  refreshAllCache().catch((err) => {
-    console.warn('预加载用户数据失败:', err);
-  });
 }
 
 // ---------------- 片头片尾跳过配置管理 ----------------

@@ -310,8 +310,8 @@ export async function getConfig(): Promise<AdminConfig> {
       }
     });
 
-    // 如果不在则添加
-    if (!containOwner) {
+    // 只有配置了 USERNAME 才补站长条目，避免写入空用户名 owner。
+    if (!containOwner && ownerUser) {
       adminConfig.UserConfig.Users.unshift({
         username: ownerUser,
         role: 'owner',

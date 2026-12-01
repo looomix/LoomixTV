@@ -17,7 +17,6 @@ import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
   createContext,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -41,8 +40,6 @@ interface SidebarContextType {
 const SidebarContext = createContext<SidebarContextType>({
   isCollapsed: true,
 });
-
-export const useSidebar = () => useContext(SidebarContext);
 
 interface SidebarProps {
   onToggle?: (collapsed: boolean) => void;

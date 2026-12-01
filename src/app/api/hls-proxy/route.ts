@@ -31,6 +31,7 @@ const PLAYLIST_CONTENT_TYPES = [
 ];
 
 const proxyAdObserveDebugLogKeys = new Set<string>();
+const MAX_AD_DEBUG_LOG_KEYS = 500;
 
 function buildProxyPrefix(
   requestUrl: URL,
@@ -85,6 +86,10 @@ function logProxyAdFilterDebug(
     return;
   }
 
+  // 常驻进程下无限增长会泄漏内存，达到上限后重置。
+  if (proxyAdObserveDebugLogKeys.size >= MAX_AD_DEBUG_LOG_KEYS) {
+    proxyAdObserveDebugLogKeys.clear();
+  }
   proxyAdObserveDebugLogKeys.add(logKey);
 
   const suffix = removed
@@ -212,7 +217,8 @@ export async function GET(request: Request) {
       }
     );
 
-    if (!upstreamResponse.ok && upstreamResponse.status !== 206) {
+    // Response.ok 已覆盖 200-299，含 206 Partial Content。
+    if (!upstreamResponse.ok) {
       const response = NextResponse.json(
         {
           error: 'Upstream request failed',

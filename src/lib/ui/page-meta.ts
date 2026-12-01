@@ -24,10 +24,6 @@ export const pageMeta = {
     title: '综艺',
     subtitle: '豆瓣热门综艺',
   },
-  '/config': {
-    title: 'TVBox配置',
-    subtitle: '配置 TVBox 数据源',
-  },
   '/play': {
     title: '播放',
     subtitle: '视频详情与播放控制',

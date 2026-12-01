@@ -66,10 +66,17 @@ export function normalizeDoubanScore(
   return score.toFixed(1);
 }
 
+function normalizeYear(value?: number | string | null): string {
+  if (value === undefined || value === null || value === '') return 'unknown';
+  return String(value).match(/\d{4}/)?.[0] || '';
+}
+
 function toSearchResult(item: ApiSearchItem, apiSite: ApiSite): SearchResult {
   return {
-    id: item.vod_id.toString(),
-    title: item.vod_name.trim().replace(/\s+/g, ' '),
+    id: String(item.vod_id ?? ''),
+    title: String(item.vod_name ?? '')
+      .trim()
+      .replace(/\s+/g, ' '),
     poster: item.vod_pic,
     episodes: Array.from(
       new Set(selectPlaylistGroup(parsePlayUrlGroups(item.vod_play_url)))
@@ -77,7 +84,7 @@ function toSearchResult(item: ApiSearchItem, apiSite: ApiSite): SearchResult {
     source: apiSite.key,
     source_name: apiSite.name,
     class: item.vod_class,
-    year: item.vod_year ? item.vod_year.match(/\d{4}/)?.[0] || '' : 'unknown',
+    year: normalizeYear(item.vod_year),
     desc: cleanHtmlTags(item.vod_content || ''),
     type_name: item.type_name,
     douban_id: item.vod_douban_id,
@@ -111,7 +118,6 @@ export async function searchFromApi(
     clearTimeout(timeoutId);
 
     if (!response.ok) {
-
       return [];
     }
 
@@ -122,7 +128,6 @@ export async function searchFromApi(
       !Array.isArray(data.list) ||
       data.list.length === 0
     ) {
-
       return [];
     }
     // 处理第一页结果
@@ -165,14 +170,12 @@ export async function searchFromApi(
             clearTimeout(pageTimeoutId);
 
             if (!pageResponse.ok) {
-
               return [];
             }
 
             const pageData = await pageResponse.json();
 
             if (!pageData || !pageData.list || !Array.isArray(pageData.list)) {
-
               return [];
             }
 
@@ -255,15 +258,13 @@ export async function getDetailFromApi(
 
   return {
     id: id.toString(),
-    title: videoDetail.vod_name,
+    title: String(videoDetail.vod_name ?? ''),
     poster: videoDetail.vod_pic,
     episodes,
     source: apiSite.key,
     source_name: apiSite.name,
     class: videoDetail.vod_class,
-    year: videoDetail.vod_year
-      ? videoDetail.vod_year.match(/\d{4}/)?.[0] || ''
-      : 'unknown',
+    year: normalizeYear(videoDetail.vod_year),
     desc: cleanHtmlTags(videoDetail.vod_content),
     type_name: videoDetail.type_name,
     douban_id: videoDetail.vod_douban_id,

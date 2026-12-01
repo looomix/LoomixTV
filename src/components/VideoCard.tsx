@@ -888,7 +888,34 @@ function VideoCardProgress({
   );
 }
 
-function VideoCardTitle({ model }: { model: VideoCardModel }) {
+function VideoCardTitle({
+  model,
+  asStatic = false,
+}: {
+  model: VideoCardModel;
+  asStatic?: boolean;
+}) {
+  const content = (
+    <span className='inline-flex min-w-0 items-center gap-1.5'>
+      {model.showOpeningState ? (
+        <Loader2 className='shrink-0 animate-spin' size={14} />
+      ) : null}
+      <span>{model.actualTitle}</span>
+    </span>
+  );
+
+  // 整块脚部已经是可点击区域时，标题必须退化为静态文本，避免 button 嵌套 button。
+  if (asStatic) {
+    return (
+      <span
+        className='ui-video-title block w-full text-base font-semibold text-[rgb(var(--ui-text))]'
+        title={model.actualTitle}
+      >
+        {content}
+      </span>
+    );
+  }
+
   return (
     <button
       tabIndex={model.titleTabIndex}
@@ -899,12 +926,7 @@ function VideoCardTitle({ model }: { model: VideoCardModel }) {
       title={model.actualTitle}
       type='button'
     >
-      <span className='inline-flex min-w-0 items-center gap-1.5'>
-        {model.showOpeningState ? (
-          <Loader2 className='shrink-0 animate-spin' size={14} />
-        ) : null}
-        <span>{model.actualTitle}</span>
-      </span>
+      {content}
     </button>
   );
 }
@@ -1064,7 +1086,7 @@ function VideoCardMeta({ model }: { model: VideoCardModel }) {
   const footerContent = (
     <>
       <div className='ui-video-footer-head'>
-        <VideoCardTitle model={model} />
+        <VideoCardTitle model={model} asStatic={model.footerIsAction} />
         {model.showRating ? (
           <span className='ui-video-score'>{model.rate}</span>
         ) : null}

@@ -15,10 +15,10 @@ import {
   runLowFrequencySourceRankingCheck,
   SourceRankingSchedulerEnvLike,
 } from '@/lib/source-ranking/scheduler';
+import { SearchResult } from '@/lib/types';
 
 const CRON_RECENT_PLAY_RECORD_LIMIT = 50;
 const CRON_RECENT_FAVORITE_LIMIT = 50;
-import { SearchResult } from '@/lib/types';
 
 export const runtime = 'edge';
 
