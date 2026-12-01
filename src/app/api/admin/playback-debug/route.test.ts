@@ -39,6 +39,7 @@ jest.mock('@/lib/config', () => ({
 }));
 
 jest.mock('@/lib/playback-debug/logs', () => ({
+  ...jest.requireActual('@/lib/playback-debug/logs'),
   listPlaybackDebugLogs: jest.fn(),
 }));
 
@@ -135,6 +136,41 @@ describe('admin playback debug route', () => {
           currentTime: 438.2,
         }),
       ],
+    });
+  });
+
+  it('reports a migration hint instead of failing when the log table is missing', async () => {
+    mockedListPlaybackDebugLogs.mockRejectedValue(
+      new Error('no such table: playback_debug_logs')
+    );
+
+    const response = await GET({
+      url: 'https://app.example.com/api/admin/playback-debug',
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      enabled: true,
+      logs: [],
+      warning: expect.stringContaining(
+        'migrations/2026-05-31_playback_debug_logs.sql'
+      ),
+    });
+  });
+
+  it('keeps the real cause in the response when the query fails for other reasons', async () => {
+    mockedListPlaybackDebugLogs.mockRejectedValue(
+      new Error('D1_ERROR: network')
+    );
+
+    const response = await GET({
+      url: 'https://app.example.com/api/admin/playback-debug',
+    });
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toEqual({
+      error: '获取播放调试日志失败',
+      details: 'D1_ERROR: network',
     });
   });
 });

@@ -3,9 +3,15 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { isAdminRequest } from '@/lib/admin-auth';
 import { getConfig } from '@/lib/config';
-import { listPlaybackDebugLogs } from '@/lib/playback-debug/logs';
+import {
+  isPlaybackDebugSchemaMissingError,
+  listPlaybackDebugLogs,
+} from '@/lib/playback-debug/logs';
 
 export const runtime = 'edge';
+
+const SCHEMA_MIGRATION_HINT =
+  '数据库缺少 playback_debug_logs 表，请先执行 migrations/2026-05-31_playback_debug_logs.sql';
 
 type RuntimeEnv = Record<string, unknown>;
 
@@ -27,19 +33,41 @@ export async function GET(request: NextRequest) {
     const url = new URL(request.url);
     const limit = Number(url.searchParams.get('limit') || '100');
     const config = await getConfig();
-    const logs = await listPlaybackDebugLogs(resolveEnv(), limit);
 
-    return NextResponse.json(
-      {
-        enabled: Boolean(config.SiteConfig.PlaybackDebugEnabled),
-        logs,
-      },
-      {
-        headers: {
-          'Cache-Control': 'no-store',
+    try {
+      const logs = await listPlaybackDebugLogs(resolveEnv(), limit);
+
+      return NextResponse.json(
+        {
+          enabled: Boolean(config.SiteConfig.PlaybackDebugEnabled),
+          logs,
         },
+        {
+          headers: {
+            'Cache-Control': 'no-store',
+          },
+        }
+      );
+    } catch (error) {
+      // 迁移未执行属于部署配置问题，不该在管理面板里显示成“读取失败”。
+      if (isPlaybackDebugSchemaMissingError(error)) {
+        return NextResponse.json(
+          {
+            enabled: Boolean(config.SiteConfig.PlaybackDebugEnabled),
+            logs: [],
+            warning: SCHEMA_MIGRATION_HINT,
+          },
+          {
+            status: 200,
+            headers: {
+              'Cache-Control': 'no-store',
+            },
+          }
+        );
       }
-    );
+
+      throw error;
+    }
   } catch (error) {
     return NextResponse.json(
       {

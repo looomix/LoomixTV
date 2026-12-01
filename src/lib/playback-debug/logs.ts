@@ -66,6 +66,12 @@ export function hasPlaybackDebugD1(env: RuntimeEnv): boolean {
   return Boolean(getD1(env));
 }
 
+/** D1 未执行 playback_debug_logs 迁移时的报错特征（缺表/缺列）。 */
+export function isPlaybackDebugSchemaMissingError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /no such table|no such column/i.test(message);
+}
+
 function toLimitedString(value: unknown, maxLength: number): string | null {
   if (typeof value !== 'string') {
     return null;

@@ -126,6 +126,9 @@ interface PlaybackDebugLogEntry {
 interface PlaybackDebugLogResponse {
   enabled: boolean;
   logs: PlaybackDebugLogEntry[];
+  warning?: string;
+  error?: string;
+  details?: string;
 }
 
 // 用户配置组件
@@ -771,9 +774,7 @@ const DraggableRow = ({
                   : 'bg-[rgb(var(--ui-critical)/0.1)] text-[rgb(var(--ui-critical))]'
               }`}
             >
-              {probeResult.ok
-                ? `可用 ${probeResult.latencyMs}ms`
-                : '不可用'}
+              {probeResult.ok ? `可用 ${probeResult.latencyMs}ms` : '不可用'}
             </span>
           ) : null}
         </div>
@@ -1237,7 +1238,6 @@ const VideoSourceConfig = ({
     event.target.value = '';
   };
 
-
   // 一键导入第三方源清单
   const handleImportPreset = async (presetId: string) => {
     const preset = SOURCE_PRESETS.find((item) => item.id === presetId);
@@ -1387,9 +1387,9 @@ const VideoSourceConfig = ({
                       ${failed
                         .map(
                           (item) =>
-                            `<div class="py-1">${escapeHtml(item.name)}（${escapeHtml(
-                              item.key
-                            )}）：${escapeHtml(
+                            `<div class="py-1">${escapeHtml(
+                              item.name
+                            )}（${escapeHtml(item.key)}）：${escapeHtml(
                               collected[item.key]?.error || '不可用'
                             )}</div>`
                         )
@@ -2196,23 +2196,33 @@ const PlaybackDebugLogs = () => {
   const [loading, setLoading] = useState(false);
   const [copying, setCopying] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
 
   const fetchLogs = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
+      setWarning(null);
       const response = await fetch('/api/admin/playback-debug?limit=100');
       const payload = (await response.json().catch(() => ({}))) as
         | PlaybackDebugLogResponse
-        | { error?: string };
+        | { error?: string; details?: string };
       if (!response.ok) {
-        throw new Error(
+        const message =
           'error' in payload && payload.error
             ? payload.error
-            : `读取失败: ${response.status}`
-        );
+            : `读取失败: ${response.status}`;
+        const detail =
+          'details' in payload && payload.details
+            ? `（${payload.details}）`
+            : '';
+        throw new Error(`${message}${detail}`);
       }
-      setData(payload as PlaybackDebugLogResponse);
+      const result = payload as PlaybackDebugLogResponse;
+      if (result.warning) {
+        setWarning(result.warning);
+      }
+      setData(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : '读取播放调试日志失败');
     } finally {
@@ -2256,7 +2266,7 @@ const PlaybackDebugLogs = () => {
                   : 'text-[rgb(var(--ui-text-muted))] '
               }`}
             >
-              {data?.enabled ? '已开启' : '未开启'}
+              {data ? (data.enabled ? '已开启' : '未开启') : '未知'}
             </span>
           </p>
           <p className='mt-1 text-xs text-[rgb(var(--ui-text-muted))]'>
@@ -2289,9 +2299,18 @@ const PlaybackDebugLogs = () => {
         </div>
       )}
 
+      {warning && !error && (
+        <div
+          className='rounded-lg border border-[rgb(var(--ui-accent)/0.5)] bg-[rgb(var(--ui-accent)/0.1)] p-3 text-sm text-[rgb(var(--ui-text))]'
+          role='status'
+        >
+          {warning}
+        </div>
+      )}
+
       {!loading && logs.length === 0 && (
         <div className='rounded-lg border border-[rgb(var(--ui-border))] bg-[rgb(var(--ui-surface))] p-6 text-center text-sm text-[rgb(var(--ui-text-muted))]'>
-          暂无播放调试日志
+          {warning ? '数据库表尚未创建，暂无可读取的日志' : '暂无播放调试日志'}
         </div>
       )}
 
